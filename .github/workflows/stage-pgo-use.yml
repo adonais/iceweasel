@@ -13,7 +13,7 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 480
     steps:
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@v7
       with:
         ref: iceweasel_release
 
@@ -165,7 +165,7 @@ jobs:
           exit 255
         fi
         chmod -R 755 "$MOZ_FETCHES_DIR/l10n"
-        wget https://master.dl.sourceforge.net/project/libportable/Mozillabuild/wine.tar.xz?viasf=1 -O wine.tar.xz
+        wget https://github.com/yxl0756/actions_test/releases/latest/download/wine.tar.xz -O wine.tar.xz
         if [ $? -ne 0 ]; then
           echo Download wine failed
           exit 255
@@ -208,7 +208,7 @@ jobs:
         swap-size-gb: 10
 
     - name: start building linux64
-      timeout-minutes: 180
+      timeout-minutes: 240
       id: linux_building
       run: |
         df -hT
@@ -237,7 +237,7 @@ jobs:
       shell: bash
 
     - name: start building win64
-      timeout-minutes: 180
+      timeout-minutes: 240
       id: win64_building
       run: |
         df -hT

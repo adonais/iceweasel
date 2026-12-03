@@ -102,7 +102,7 @@ jobs:
           echo Download l10n115 failed
           exit 255
         fi
-        wget https://master.dl.sourceforge.net/project/libportable/Mozillabuild/wine.tar.xz?viasf=1 -O wine.tar.xz
+        wget https://github.com/yxl0756/actions_test/releases/latest/download/wine.tar.xz -O wine.tar.xz
         if [ $? -ne 0 ]; then
           echo Download wine failed
           exit 255
