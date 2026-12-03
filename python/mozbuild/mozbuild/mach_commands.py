@@ -48,6 +48,7 @@ from mozbuild.base import MachCommandConditions as conditions
 from mozbuild.util import (
     MOZBUILD_METRICS_PATH,
     ForwardingArgumentParser,
+    compiler_cache_env,
     ensure_l10n_central,
     get_latest_file,
 )
@@ -421,6 +422,7 @@ def _run_cargo_command(
     )
     if configured_path := command_context.substs.get("PATH"):
         env["PATH"] = configured_path
+    env.update(compiler_cache_env(command_context.substs))
     argv = compose_mach_cargo_argv(
         command,
         substs,
@@ -1646,6 +1648,10 @@ def source_package(command_context, output, upload):
             f"--exclude=./{substs['DIST']}",
             f"--exclude={os.path.basename(command_context.topobjdir)}",
         ]
+        if conditions.is_thunderbird(command_context):
+            # comm/ is a separate checkout nested in the Gecko tree, so its VCS
+            # metadata is not covered by the top-level excludes above.
+            excludes += ["--exclude=./comm/.hg*", "--exclude=./comm/.git"]
         from mozbuild.action.package import is_gnu_tar
 
         tar = substs["TAR"]

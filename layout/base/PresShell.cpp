@@ -63,6 +63,7 @@
 #include "mozilla/SMILAnimationController.h"
 #include "mozilla/SVGFragmentIdentifier.h"
 #include "mozilla/SVGObserverUtils.h"
+#include "mozilla/SVGUtils.h"
 #include "mozilla/ScopeExit.h"
 #include "mozilla/ScrollContainerFrame.h"
 #include "mozilla/ScrollTypes.h"
@@ -1705,8 +1706,6 @@ nsresult PresShell::Initialize() {
   // time we do this!
   MOZ_ASSERT(!mFrameConstructor->GetRootFrame(),
              "How did that happen, exactly?");
-  FrameArena::SortFreeLists();
-
   ViewportFrame* rootFrame;
   {
     nsAutoScriptBlocker scriptBlocker;
@@ -3496,12 +3495,20 @@ static void AccumulateFrameBounds(nsIFrame* aContainerFrame, nsIFrame* aFrame,
                                   nsIFrame*& aPrevBlock,
                                   nsILineIterator*& aLines, int32_t& aCurLine) {
   nsIFrame* frame = aFrame;
-  nsRect frameBounds = nsRect(nsPoint(0, 0), aFrame->GetSize());
+  nsRect frameBounds;
+  nsIFrame* outerSVGFrame =
+      SVGUtils::GetOuterSVGFrameAndCoveredRegion(aFrame, &frameBounds);
+  if (outerSVGFrame) {
+    frame = outerSVGFrame;
+  } else {
+    frameBounds = nsRect(nsPoint(0, 0), aFrame->GetSize());
+  }
 
   // If this is an inline frame and either the bounds height is 0 (quirks
   // layout model) or aUseWholeLineHeightForInlines is set, we need to
   // change the top of the bounds to include the whole line.
-  if (frameBounds.height == 0 || aUseWholeLineHeightForInlines) {
+  if (!outerSVGFrame &&
+      (frameBounds.height == 0 || aUseWholeLineHeightForInlines)) {
     nsIFrame* prevFrame = aFrame;
     nsIFrame* f = aFrame;
 
@@ -3535,6 +3542,14 @@ static void AccumulateFrameBounds(nsIFrame* aContainerFrame, nsIFrame* aFrame,
 
   nsRect transformedBounds = nsLayoutUtils::TransformFrameRectToAncestor(
       frame, frameBounds, aContainerFrame);
+
+  if (aFrame->IsInSVGTextSubtree()) {
+    // Transforming out of SVG text can lazily resolve bidi, which destroys the
+    // block's cached line iterator.
+    aPrevBlock = nullptr;
+    aLines = nullptr;
+    aCurLine = 0;
+  }
 
   if (aHaveRect) {
     // We can't use nsRect::UnionRect since it drops empty rects on
@@ -4555,9 +4570,7 @@ static inline void AssertFrameTreeIsSane(const PresShell& aPresShell) {
 }
 
 void PresShell::DoFlushPendingNotifications(mozilla::ChangesToFlush aFlush) {
-  // FIXME(emilio, bug 1530177): Turn into a release assert when bug 1530188 and
-  // bug 1530190 are fixed.
-  MOZ_DIAGNOSTIC_ASSERT(!mForbiddenToFlush, "This is bad!");
+  MOZ_RELEASE_ASSERT(!mForbiddenToFlush, "This is bad!");
 
   // Per our API contract, hold a strong ref to ourselves until we return.
   RefPtr<PresShell> kungFuDeathGrip = this;
@@ -6646,6 +6659,10 @@ void PresShell::RemoveFrameFromApproximatelyVisibleList(nsIFrame* aFrame) {
     MOZ_ASSERT(!presShell || presShell == this, "wrong shell");
   }
 #endif
+
+  if (mApproximatelyVisibleFrames.IsEmpty()) {
+    return;
+  }
 
   if (AssumeAllFramesVisible()) {
     MOZ_ASSERT(mApproximatelyVisibleFrames.Count() == 0,
@@ -9546,11 +9563,7 @@ void PresShell::EventHandler::FinalizeHandlingEvent(
           if (aEvent->mMessage == eKeyDown &&
               !aEvent->mFlags.mDefaultPrevented) {
             if (RefPtr<Document> doc = GetDocument()) {
-              if (StaticPrefs::dom_closewatcher_enabled()) {
-                doc->ProcessCloseRequest();
-              } else {
-                doc->HandleEscKey();
-              }
+              doc->ProcessCloseRequest();
             }
           }
         }

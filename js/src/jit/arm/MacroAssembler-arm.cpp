@@ -3310,6 +3310,13 @@ void MacroAssemblerARM::ma_call(ImmPtr dest) {
 
 void MacroAssemblerARMCompat::breakpoint() { as_bkpt(); }
 
+void MacroAssemblerARMCompat::crash() {
+#ifdef DEBUG
+  breakpoint();
+#endif
+  as_illegal_trap();
+}
+
 void MacroAssemblerARMCompat::simulatorStop(const char* msg) {
 #ifdef JS_SIMULATOR_ARM
   MOZ_ASSERT(sizeof(char*) == 4);
@@ -3378,7 +3385,7 @@ void MacroAssemblerARMCompat::handleFailureWithHandlerTail(
   asMasm().branch32(Assembler::Equal, r0, Imm32(ExceptionResumeKind::WasmCatch),
                     &wasmCatch);
 
-  breakpoint();  // Invalid kind.
+  crash();  // Invalid kind.
 
   // No exception handler. Load the error value, restore state and return from
   // the entry frame.
@@ -4387,6 +4394,20 @@ void MacroAssembler::patchCall(uint32_t callerOffset, uint32_t calleeOffset) {
                      "Failed to insert necessary far jump islands");
   as_bl(off, Always, inst);
 }
+
+// ===============================================================
+// Tail jumps.
+
+void MacroAssembler::tailJump(Register reg) { jump(reg); }
+
+void MacroAssembler::tailJump(const Address& addr) { jump(addr); }
+
+void MacroAssembler::tailJump(TrampolinePtr code) { jump(code); }
+
+void MacroAssembler::tailJump(JitCode* code) { jump(code); }
+
+// ===============================================================
+// Patchable near/far jumps.
 
 CodeOffset MacroAssembler::farJumpWithPatch() {
   static_assert(32 * 1024 * 1024 - JumpImmediateRange >

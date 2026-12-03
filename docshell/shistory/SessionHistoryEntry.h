@@ -32,6 +32,7 @@ struct ParamTraits;
 namespace mozilla {
 namespace dom {
 
+class Document;
 struct LoadingSessionHistoryInfo;
 class SessionHistoryEntry;
 class SHEntrySharedParentState;
@@ -185,7 +186,7 @@ class SessionHistoryInfo {
   nsIStructuredCloneContainer* GetNavigationAPIState() const;
   void SetNavigationAPIState(nsIStructuredCloneContainer* aState);
 
-  already_AddRefed<nsIURI> GetURIOrInheritedForAboutBlank() const;
+  already_AddRefed<nsIURI> GetURIOrInheritedForAboutBlankOrSrcdoc() const;
 
  private:
   friend class SessionHistoryEntry;
@@ -283,9 +284,15 @@ class PreviousSessionHistoryInfo {
   // Prepare a session history info that is validated to be a previous entry for
   // a Navigation API navigation.
   static Maybe<PreviousSessionHistoryInfo> CreateValidatedPreviousEntry(
-      const SessionHistoryInfo& aCurrentEntry,
-      const Maybe<SessionHistoryInfo>& aPreviousEntryForActivation,
-      Maybe<NavigationType> aNavigationType);
+      SessionHistoryEntry* aCurrentEntry,
+      SessionHistoryEntry* aPreviousEntryForActivation,
+      Maybe<NavigationType> aNavigationType,
+      nsIPrincipal* aPreviousDocumentPrincipal);
+
+  // Prepare the previous entry for a replacement between two live documents.
+  static Maybe<PreviousSessionHistoryInfo> CreateValidatedPreviousEntry(
+      const Document& aCurrentDocument, const Document& aPreviousDocument,
+      const SessionHistoryInfo* aPreviousEntryForActivation);
 
   Maybe<SessionHistoryInfo> mSameOriginSessionHistoryInfo;
 };
@@ -293,7 +300,7 @@ class PreviousSessionHistoryInfo {
 struct LoadingSessionHistoryInfo {
   LoadingSessionHistoryInfo() = default;
   explicit LoadingSessionHistoryInfo(SessionHistoryEntry* aEntry);
-  // Initializes mInfo using aEntry and otherwise copies the values from aInfo.
+  // Initializes mInfo using aEntry and copies load metadata from aInfo.
   LoadingSessionHistoryInfo(SessionHistoryEntry* aEntry,
                             const LoadingSessionHistoryInfo* aInfo);
   // For about:blank only.
@@ -332,6 +339,10 @@ struct LoadingSessionHistoryInfo {
   // other cases mForceMaybeResetName.isSome() will be false and the child
   // process should be able to make that determination itself.
   Maybe<bool> mForceMaybeResetName;
+
+  // If true, the load replaces the active entry in place instead of adding a
+  // new one. Not serialized.
+  bool mReplacesActiveEntry = false;
 };
 
 // HistoryEntryCounterForBrowsingContext is used to count the number of entries
@@ -470,6 +481,7 @@ class SessionHistoryEntry : public nsISHEntry, public nsSupportsWeakReference {
   already_AddRefed<SessionHistoryEntry> GetParent();
 
   void SetInfo(SessionHistoryInfo* aInfo);
+  void ReplaceInfo(SessionHistoryInfo* aInfo);
 
   bool ForInitialLoad() { return mForInitialLoad; }
   void SetForInitialLoad(bool aForInitialLoad) {
@@ -509,7 +521,7 @@ class SessionHistoryEntry : public nsISHEntry, public nsSupportsWeakReference {
 
   const nsTArray<RefPtr<SessionHistoryEntry>>& Children() { return mChildren; }
 
-  already_AddRefed<nsIURI> GetURIOrInheritedForAboutBlank() const;
+  already_AddRefed<nsIURI> GetURIOrInheritedForAboutBlankOrSrcdoc() const;
 
   void SetNavigationAPIState(nsIStructuredCloneContainer* aState) {
     mInfo->SetNavigationAPIState(aState);

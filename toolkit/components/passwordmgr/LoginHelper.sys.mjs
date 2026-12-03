@@ -551,7 +551,7 @@ export const LoginHelper = {
     // Create a new instance of the ConsoleAPI so we can control the maxLogLevel with a pref.
     let consoleOptions = {
       maxLogLevel: getMaxLogLevel(),
-      prefix: aLogPrefix,
+      logModule: aLogPrefix,
     };
     let logger = console.createInstance(consoleOptions);
 
@@ -622,6 +622,22 @@ export const LoginHelper = {
     // unexpected round-trip surprises.
     if (aLogin.username.includes("\0") || aLogin.password.includes("\0")) {
       throw new Error("login values can't contain nulls");
+    }
+
+    // Lone surrogates can't be encoded as UTF-8 and would be replaced with
+    // U+FFFD by the storage, so the stored login wouldn't match the caller's.
+    if (
+      [
+        aLogin.origin,
+        aLogin.formActionOrigin,
+        aLogin.httpRealm,
+        aLogin.username,
+        aLogin.password,
+        aLogin.usernameField,
+        aLogin.passwordField,
+      ].some(value => typeof value == "string" && !value.isWellFormed())
+    ) {
+      throw new Error("login values can't contain lone surrogates");
     }
 
     // Newlines are invalid for any field stored as plaintext.

@@ -386,9 +386,25 @@ static bool InvokeInterruptCallbacks(JSContext* cx) {
   return stop;
 }
 
+class MOZ_RAII AutoSetRealmHandlingInterrupt {
+  Realm* realm_;
+  bool wasHandling_;
+
+ public:
+  explicit AutoSetRealmHandlingInterrupt(Realm* realm)
+      : realm_(realm), wasHandling_(realm->handlingInterrupt()) {
+    realm_->setHandlingInterrupt(true);
+  }
+  ~AutoSetRealmHandlingInterrupt() {
+    realm_->setHandlingInterrupt(wasHandling_);
+  }
+};
+
 static bool HandleInterrupt(JSContext* cx, bool invokeCallback,
                             bool oomStackTrace) {
   MOZ_ASSERT(!cx->zone()->isAtomsZone());
+
+  AutoSetRealmHandlingInterrupt markHandlingInterrupt(cx->realm());
 
   cx->runtime()->gc.gcIfRequested();
 
@@ -496,17 +512,15 @@ bool JSContext::handleInterrupt() {
   return true;
 }
 
-bool JSContext::handleInterruptNoCallbacks() {
+void JSContext::handleOOMStackTraceInterrupt() {
   MOZ_ASSERT(CurrentThreadCanAccessRuntime(runtime()));
-  if (hasAnyPendingInterrupt() || jitStackLimit == JS::NativeStackLimitMin) {
-    bool oomStackTrace = hasPendingInterrupt(InterruptReason::OOMStackTrace);
-    clearPendingInterrupt(js::InterruptReason::OOMStackTrace);
-    if (!hasAnyPendingInterrupt()) {
-      resetJitStackLimit();
-    }
-    return HandleInterrupt(this, false, oomStackTrace);
+  JS::AutoCheckCannotGC nogc(this);
+  MOZ_ASSERT(hasPendingInterrupt(InterruptReason::OOMStackTrace));
+  clearPendingInterrupt(InterruptReason::OOMStackTrace);
+  if (!hasAnyPendingInterrupt()) {
+    resetJitStackLimit();
   }
-  return true;
+  captureOOMStackTrace();
 }
 
 void JSContext::clearPendingInterrupt(js::InterruptReason reason) {

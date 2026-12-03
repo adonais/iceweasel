@@ -122,13 +122,13 @@ linux2404-64-artifact/debug:
     test-sets:
         - artifact-tests
 
-windows11-64-24h2-artifact/opt:
+windows11-64-25h2-artifact/opt:
     build-platform: win64-artifact/opt
     build-signing-label: build-signing-win64-artifact/opt
     test-sets:
         - artifact-tests
 
-windows11-64-24h2-artifact/debug:
+windows11-64-25h2-artifact/debug:
     build-platform: win64-artifact/debug
     build-signing-label: build-signing-win64-artifact/debug
     test-sets:
@@ -430,8 +430,6 @@ macosx2700-aarch64-shippable/opt:
 macosx1470-64-shippable/opt:
     build-platform: macosx64-shippable/opt
     test-sets:
-        - browsertime
-        - browsertime-profiling
         - macosx1470-64-tests
         - webgpu
         - web-platform-tests-backlog
@@ -442,7 +440,6 @@ macosx1470-64/opt:
         - macosx1470-64-tests
         - web-platform-tests-backlog
         - webgpu
-        - browsertime
 
 macosx1470-64/debug:
     build-platform: macosx64/debug

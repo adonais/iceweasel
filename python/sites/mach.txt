@@ -58,7 +58,7 @@ pth:xpcom/geckoprocesstypes_generator
 pth:xpcom/idl-parser
 # glean-sdk may not be installable if a wheel isn't available
 # and it has to be built from source.
-pypi-optional:glean-sdk==71.0.0:telemetry will not be collected
+pypi-optional:glean-sdk==71.2.0:telemetry will not be collected
 pypi-optional:orjson>=3.10:json operations will be slower in various tools
 # Mach gracefully handles the case where `psutil` is unavailable.
 # We aren't (yet) able to pin packages in automation, so we have to
@@ -72,13 +72,11 @@ vendored:third_party/python/appdirs
 vendored:third_party/python/async_timeout
 vendored:third_party/python/attrs
 vendored:third_party/python/blessed
-vendored:third_party/python/build
 vendored:third_party/python/cbor2
 vendored:third_party/python/certifi
 vendored:third_party/python/charset_normalizer
 vendored:third_party/python/click
 vendored:third_party/python/colorama
-vendored:third_party/python/diskcache
 vendored:third_party/python/distro
 vendored:third_party/python/glean_parser
 vendored:third_party/python/idna
@@ -91,11 +89,10 @@ vendored:third_party/python/markupsafe/src
 vendored:third_party/python/mozilla_version
 vendored:third_party/python/packaging
 vendored:third_party/python/pip
-vendored:third_party/python/pip_tools
 vendored:third_party/python/platformdirs
-vendored:third_party/python/pyproject_hooks
 vendored:third_party/python/pyrsistent
 vendored:third_party/python/python-hglib
+vendored:third_party/python/redo
 vendored:third_party/python/requests
 vendored:third_party/python/sentry_sdk
 vendored:third_party/python/setuptools

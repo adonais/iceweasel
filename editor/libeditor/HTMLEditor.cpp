@@ -214,7 +214,7 @@ MOZ_RUNINIT HTMLEditor::AttributeFilter
               (&aAttrName == nsGkAtoms::id || &aAttrName == nsGkAtoms::dir));
         };
 
-HTMLEditor::HTMLEditor(const Document& aDocument)
+HTMLEditor::HTMLEditor(const Document& /*aDocument*/)
     : EditorBase(EditorBase::EditorType::HTML),
       mCRInParagraphCreatesParagraph(false),
       mIsObjectResizingEnabled(
@@ -4488,7 +4488,12 @@ nsresult HTMLEditor::EnsureNoFollowingUnnecessaryLineBreak(
                          "to delete unnecessary <br>");
     return rv;
   }
-  MOZ_ASSERT(isNewLinePreformatted);
+
+  // FYI: unnecessaryLineBreak is a preformatted linefeed, but
+  // isNewLinePreformatted may be false because aNextOrAfterModifiedPoint may be
+  // before the container element of the text which specifies `white-space` to
+  // `pre-*`.
+
   if (aPreservePreformattedLineBreak == PreservePreformattedLineBreak::Yes) {
     // Do not preserve preformatted linefeed if it's a padding for empty block
     // even if the caller wants to preserve unnecessary preformatted linefeed
@@ -5245,6 +5250,13 @@ Result<SplitNodeResult, nsresult> HTMLEditor::SplitNodeDeepWithTransaction(
       EditorUtils::IsDescendantOf(*aDeepestStartOfRightNode.GetContainer(),
                                   aMostAncestorToSplit));
 
+  // The caller must specify a splittable content.
+  // FIXME: Make this an assertion and make all callers check this.
+  if (NS_WARN_IF(!HTMLEditUtils::IsSplittableNode(aMostAncestorToSplit)))
+      [[unlikely]] {
+    return Err(NS_ERROR_FAILURE);
+  }
+
   if (NS_WARN_IF(!aDeepestStartOfRightNode.IsInComposedDoc())) {
     return Err(NS_ERROR_INVALID_ARG);
   }
@@ -5274,11 +5286,13 @@ Result<SplitNodeResult, nsresult> HTMLEditor::SplitNodeDeepWithTransaction(
       lastResult.IgnoreCaretPointSuggestion();
       return Err(NS_ERROR_FAILURE);
     }
-    // If the container is not splitable node such as comment node, atomic
+    // If the container is not splittable node such as comment node, atomic
     // element, etc, we should keep it as-is, and try to split its parents.
-    if (!HTMLEditUtils::IsSplittableNode(*splittingContent)) {
-      if (splittingContent == &aMostAncestorToSplit) {
-        return lastResult;
+    if (!HTMLEditUtils::IsSplittableNode(*splittingContent)) [[unlikely]] {
+      if (splittingContent == &aMostAncestorToSplit) [[unlikely]] {
+        NS_WARNING("aMostAncestorToSplit is changed to non-splittable");
+        lastResult.IgnoreCaretPointSuggestion();
+        return Err(NS_ERROR_EDITOR_UNEXPECTED_DOM_TREE);
       }
       atStartOfRightNode.Set(splittingContent);
       continue;

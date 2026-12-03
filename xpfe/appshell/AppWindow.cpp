@@ -107,9 +107,7 @@ using dom::LoadURIOptions;
 using dom::Promise;
 
 AppWindow::AppWindow(uint32_t aChromeFlags)
-    : mChromeTreeOwner(nullptr),
-      mContentTreeOwner(nullptr),
-      mPrimaryContentTreeOwner(nullptr),
+    : mContentTreeOwner(nullptr),
       mModalStatus(NS_OK),
       mFullscreenChangeState(FullscreenChangeState::NotChanging),
       mContinueModalLoop(false),
@@ -126,7 +124,6 @@ AppWindow::AppWindow(uint32_t aChromeFlags)
       mIgnoreXULSizeMode(false),
       mDestroying(false),
       mRegistered(false),
-      mDominantClientSize(false),
       mChromeFlags(aChromeFlags),
       mWidgetListenerDelegate(this) {}
 
@@ -231,9 +228,9 @@ nsresult AppWindow::Initialize(nsIAppWindow* aParent, nsIAppWindow* aOpener,
 
   // Make sure to set the item type on the docshell _before_ calling
   // InitWindow() so it knows what type it is.
-  NS_ENSURE_SUCCESS(EnsureChromeTreeOwner(), NS_ERROR_FAILURE);
+  NS_ENSURE_SUCCESS(EnsureContentTreeOwner(), NS_ERROR_FAILURE);
 
-  mDocShell->SetTreeOwner(mChromeTreeOwner);
+  mDocShell->SetTreeOwner(mContentTreeOwner);
 
   r.MoveTo(0, 0);
   NS_ENSURE_SUCCESS(mDocShell->InitWindow(mWindow, r.X(), r.Y(), r.Width(),
@@ -242,7 +239,8 @@ nsresult AppWindow::Initialize(nsIAppWindow* aParent, nsIAppWindow* aOpener,
   NS_ENSURE_TRUE(mDocShell->GetDocument(), NS_ERROR_FAILURE);
 
   // Attach a WebProgress listener.during initialization...
-  mDocShell->AddProgressListener(this, nsIWebProgress::NOTIFY_STATE_NETWORK);
+  mDocShell->AddProgressListener(this, nsIWebProgress::NOTIFY_STATE_NETWORK |
+                                           nsIWebProgress::NOTIFY_LOCATION);
 
   mWindow->MaybeDispatchInitialFocusEvent();
 
@@ -551,14 +549,6 @@ NS_IMETHODIMP AppWindow::Destroy() {
     mContentTreeOwner->AppWindow(nullptr);
     NS_RELEASE(mContentTreeOwner);
   }
-  if (mPrimaryContentTreeOwner) {
-    mPrimaryContentTreeOwner->AppWindow(nullptr);
-    NS_RELEASE(mPrimaryContentTreeOwner);
-  }
-  if (mChromeTreeOwner) {
-    mChromeTreeOwner->AppWindow(nullptr);
-    NS_RELEASE(mChromeTreeOwner);
-  }
   if (mWindow) {
     mWindow->SetWidgetListener(nullptr);  // nsWebShellWindow hackery
     mWindow->Destroy();
@@ -643,27 +633,8 @@ NS_IMETHODIMP AppWindow::GetPositionAndSize(int32_t* x, int32_t* y, int32_t* cx,
 
 NS_IMETHODIMP
 AppWindow::SetDimensions(DimensionRequest&& aRequest) {
-  if (aRequest.mDimensionKind == DimensionKind::Inner) {
-    // For the chrome the inner size is the root shell size, and for the
-    // content it's the primary content size. We lack an indicator here that
-    // would allow us to distinguish between the two.
-    return NS_ERROR_NOT_IMPLEMENTED;
-  }
-
   MOZ_TRY(aRequest.SupplementFrom(this));
   return aRequest.ApplyOuterTo(this);
-}
-
-NS_IMETHODIMP
-AppWindow::GetDimensions(DimensionKind aDimensionKind, int32_t* aX, int32_t* aY,
-                         int32_t* aCX, int32_t* aCY) {
-  if (aDimensionKind == DimensionKind::Inner) {
-    // For the chrome the inner size is the root shell size, and for the
-    // content it's the primary content size. We lack an indicator here that
-    // would allow us to distinguish between the two.
-    return NS_ERROR_NOT_IMPLEMENTED;
-  }
-  return GetPositionAndSize(aX, aY, aCX, aCY);
 }
 
 nsresult AppWindow::MoveResize(const Maybe<LayoutDeviceIntPoint>& aPosition,
@@ -688,7 +659,7 @@ nsresult AppWindow::MoveResize(const Maybe<DesktopPoint>& aPosition,
   if (aSize) {
     mWindow->SetSizeMode(nsSizeMode_Normal);
     mIntrinsicallySized = false;
-    mDominantClientSize = false;
+    mRequestedClientSize = {};
   }
 
   if (aPosition && aSize) {
@@ -871,8 +842,8 @@ NS_IMETHODIMP AppWindow::SetVisibility(bool aVisibility) {
   nsCOMPtr<nsIWidget> window = mWindow;
   window->Show(aVisibility);
 
-  // NOTE(emilio): A bit hacky, but we need to synchronously trigger resizes
-  // for remote frames here if we're a sized popup (mDominantClientSize=true).
+  // NOTE(emilio): A bit hacky, but we need to synchronously trigger resizes for
+  // remote frames here if we're a sized popup.
   //
   // This is because what we do to show a popup window with a specified size is
   // to wait until the chrome loads (and gets sized, and thus laid out at a
@@ -881,7 +852,7 @@ NS_IMETHODIMP AppWindow::SetVisibility(bool aVisibility) {
   //
   // After bug 1917458, that remote browser resize would happen asynchronously,
   // which means content might be able to observe the old size unexpectedly.
-  if (aVisibility && mDominantClientSize) {
+  if (aVisibility && IsClientSizedWindow()) {
     if (RefPtr doc = mDocShell->GetDocument()) {
       doc->SynchronouslyUpdateRemoteBrowserDimensions();
     }
@@ -939,40 +910,19 @@ NS_IMETHODIMP AppWindow::SetTitle(const nsAString& aTitle) {
   NS_ENSURE_STATE(mWindow);
   mTitle.Assign(aTitle);
   mTitle.StripCRLF();
-  NS_ENSURE_SUCCESS(mWindow->SetTitle(mTitle), NS_ERROR_FAILURE);
-  return NS_OK;
+  return mWindow->SetTitle(mTitle);
 }
 
 //*****************************************************************************
 // AppWindow: Helpers
 //*****************************************************************************
 
-NS_IMETHODIMP AppWindow::EnsureChromeTreeOwner() {
-  if (mChromeTreeOwner) return NS_OK;
-
-  mChromeTreeOwner = new nsChromeTreeOwner();
-  NS_ADDREF(mChromeTreeOwner);
-  mChromeTreeOwner->AppWindow(this);
-
-  return NS_OK;
-}
-
 NS_IMETHODIMP AppWindow::EnsureContentTreeOwner() {
   if (mContentTreeOwner) return NS_OK;
 
-  mContentTreeOwner = new nsContentTreeOwner(false);
+  mContentTreeOwner = new nsContentTreeOwner();
   NS_ADDREF(mContentTreeOwner);
   mContentTreeOwner->AppWindow(this);
-
-  return NS_OK;
-}
-
-NS_IMETHODIMP AppWindow::EnsurePrimaryContentTreeOwner() {
-  if (mPrimaryContentTreeOwner) return NS_OK;
-
-  mPrimaryContentTreeOwner = new nsContentTreeOwner(true);
-  NS_ADDREF(mPrimaryContentTreeOwner);
-  mPrimaryContentTreeOwner->AppWindow(this);
 
   return NS_OK;
 }
@@ -1456,43 +1406,15 @@ void AppWindow::StaggerPosition(int32_t& aRequestedX, int32_t& aRequestedY,
   } while (keepTrying);
 }
 
-void AppWindow::SyncAttributesToWidget() {
+void AppWindow::SyncOneShotAttributesToWidget() {
   nsCOMPtr<dom::Element> windowElement = GetWindowDOMElement();
-  if (!windowElement) return;
+  if (!windowElement) {
+    return;
+  }
 
-  MOZ_DIAGNOSTIC_ASSERT(mWindow, "No widget on SyncAttributesToWidget?");
+  MOZ_DIAGNOSTIC_ASSERT(mWindow, "No widget on SyncOneShotAttributesToWidget?");
 
   nsAutoString attr;
-
-  // Some attributes can change the client size (e.g. customtitlebar on Windows
-  // and MacOS). But we might want to keep it.
-  const LayoutDeviceIntSize oldClientSize = mWindow->GetClientSize();
-  // We have to check now whether we want to restore the client size, as any
-  // change in size will reset its state.
-  bool maintainClientSize = mDominantClientSize;
-
-  // "hidechrome" attribute
-  // FIXME(emilio): This should arguably be
-  // HideWindowChrome(windowElement->GetBoolAttr(...)), but that has
-  // side-effects in some platforms.
-  if (windowElement->GetBoolAttr(nsGkAtoms::hidechrome)) {
-    mWindow->HideWindowChrome(true);
-  }
-  NS_ENSURE_TRUE_VOID(mWindow);
-
-  // "customtitlebar" attribute
-  // FIXME(emilio): This should arguably be
-  // SetCustomTitlebar(windowElement->GetBoolAttr(...)), but that breaks with
-  // the early blank window which sets the custom titlebar via
-  // nsIDOMWindowUtils...
-  if (windowElement->GetBoolAttr(nsGkAtoms::customtitlebar)) {
-    mWindow->SetCustomTitlebar(true);
-  }
-
-  NS_ENSURE_TRUE_VOID(mWindow);
-
-  mWindow->SetMicaBackdrop(windowElement->GetBoolAttr(nsGkAtoms::windowsmica));
-  NS_ENSURE_TRUE_VOID(mWindow);
 
   // "windowtype", "windowclass", "windowname" attributes
   nsAutoString windowClassAttr, windowNameAttr;
@@ -1510,18 +1432,6 @@ void AppWindow::SyncAttributesToWidget() {
     NS_ENSURE_TRUE_VOID(mWindow);
   }
 
-  // "icon" attribute
-  windowElement->GetAttribute(u"icon"_ns, attr);
-  if (!attr.IsEmpty()) {
-    mWindow->SetIcon(attr);
-    NS_ENSURE_TRUE_VOID(mWindow);
-  }
-
-  // "hidetitlebarseparator" attribute
-  mWindow->SetHideTitlebarSeparator(
-      windowElement->GetBoolAttr(nsGkAtoms::hidetitlebarseparator));
-  NS_ENSURE_TRUE_VOID(mWindow);
-
   // "macnativefullscreen" attribute. Only override the creation-time default
   // when the attribute is actually present; absence means "use the
   // window-creation default" (set in nsCocoaWindow::CreateNativeWindow), not
@@ -1535,18 +1445,15 @@ void AppWindow::SyncAttributesToWidget() {
     NS_ENSURE_TRUE_VOID(mWindow);
   }
 
+  // "macpreventappswitching" attribute
+  windowElement->GetAttribute(u"macpreventappswitching"_ns, attr);
+  mWindow->SetPreventAppSwitching(attr.EqualsLiteral("true"));
+  NS_ENSURE_TRUE_VOID(mWindow);
+
   // "macanimationtype" attribute
   windowElement->GetAttribute(u"macanimationtype"_ns, attr);
   if (attr.EqualsLiteral("document")) {
     mWindow->SetWindowAnimationType(nsIWidget::eDocumentWindowAnimation);
-  }
-
-  // Check if the client size did change and if we want to restore it.
-  if (maintainClientSize && mWindow->SizeMode() == nsSizeMode_Normal &&
-      oldClientSize != mWindow->GetClientSize()) {
-    mWindow->ResizeClient(oldClientSize / mWindow->GetDesktopToDeviceScale(),
-                          true);
-    mDominantClientSize = true;
   }
 }
 
@@ -2023,16 +1930,13 @@ dom::Element* AppWindow::GetWindowDOMElement() const {
 
 nsresult AppWindow::ContentShellAdded(nsIDocShellTreeItem* aContentShell,
                                       bool aPrimary) {
-  // Set the default content tree owner
+  MOZ_TRY(EnsureContentTreeOwner());
+  aContentShell->SetTreeOwner(mContentTreeOwner);
   if (aPrimary) {
-    NS_ENSURE_SUCCESS(EnsurePrimaryContentTreeOwner(), NS_ERROR_FAILURE);
-    aContentShell->SetTreeOwner(mPrimaryContentTreeOwner);
     mPrimaryContentShell = aContentShell;
     mPrimaryBrowserParent = nullptr;
-  } else {
-    NS_ENSURE_SUCCESS(EnsureContentTreeOwner(), NS_ERROR_FAILURE);
-    aContentShell->SetTreeOwner(mContentTreeOwner);
-    if (mPrimaryContentShell == aContentShell) mPrimaryContentShell = nullptr;
+  } else if (mPrimaryContentShell == aContentShell) {
+    mPrimaryContentShell = nullptr;
   }
 
   return NS_OK;
@@ -2097,7 +2001,10 @@ AppWindow::SetPrimaryContentSize(int32_t aWidth, int32_t aHeight) {
     return SetPrimaryRemoteTabSize(aWidth, aHeight);
   }
   if (mPrimaryContentShell) {
-    return SizeShellTo(mPrimaryContentShell, aWidth, aHeight);
+    int32_t shellWidth, shellHeight;
+    MOZ_TRY(GetPrimaryContentShellSize(&shellWidth, &shellHeight));
+    SizeShellToWithLimit(aWidth, aHeight, shellWidth, shellHeight);
+    return NS_OK;
   }
   return NS_ERROR_UNEXPECTED;
 }
@@ -2109,39 +2016,18 @@ nsresult AppWindow::SetPrimaryRemoteTabSize(int32_t aWidth, int32_t aHeight) {
   return NS_OK;
 }
 
-nsresult AppWindow::GetRootShellSize(int32_t* aWidth, int32_t* aHeight) {
+NS_IMETHODIMP AppWindow::GetRootShellSize(int32_t* aWidth, int32_t* aHeight) {
   NS_ENSURE_TRUE(mDocShell, NS_ERROR_FAILURE);
   return mDocShell->GetSize(aWidth, aHeight);
 }
 
-nsresult AppWindow::SetRootShellSize(int32_t aWidth, int32_t aHeight) {
-  return SizeShellTo(mDocShell, aWidth, aHeight);
-}
-
-NS_IMETHODIMP AppWindow::SizeShellTo(nsIDocShellTreeItem* aShellItem,
-                                     int32_t aCX, int32_t aCY) {
-  MOZ_ASSERT(aShellItem == mDocShell || aShellItem == mPrimaryContentShell);
-  if (aShellItem == mDocShell) {
-    auto newSize =
-        LayoutDeviceIntSize(aCX, aCY) + GetOuterToInnerSizeDifference(mWindow);
-    SetSize(newSize.width, newSize.height, /* aRepaint = */ true);
-    mDominantClientSize = true;
-    return NS_OK;
+NS_IMETHODIMP AppWindow::SetRootShellSize(int32_t aWidth, int32_t aHeight) {
+  const LayoutDeviceIntSize clientSize(aWidth, aHeight);
+  auto newSize = clientSize + GetOuterToInnerSizeDifference(mWindow);
+  SetSize(newSize.width, newSize.height, /* aRepaint = */ true);
+  if (mWindow) {
+    mRequestedClientSize = clientSize / mWindow->GetDesktopToDeviceScale();
   }
-
-  // XXXTAB This is wrong, we should actually reflow based on the passed in
-  // shell.  For now we are hacking and doing delta sizing.  This is bad
-  // because it assumes all size we add will go to the shell which probably
-  // won't happen.
-  nsCOMPtr<nsIBaseWindow> shellAsWin(do_QueryInterface(aShellItem));
-  NS_ENSURE_TRUE(shellAsWin, NS_ERROR_FAILURE);
-
-  int32_t width = 0;
-  int32_t height = 0;
-  shellAsWin->GetSize(&width, &height);
-
-  SizeShellToWithLimit(aCX, aCY, width, height);
-
   return NS_OK;
 }
 
@@ -2271,10 +2157,9 @@ void AppWindow::EnableParent(bool aEnable) {
 
 NS_IMETHODIMP
 AppWindow::BeforeStartLayout() {
-  // Ordering here is important, loading width/height values in
-  // LoadPersistentWindowState() depends on the customtitlebar attribute (since
-  // we need to translate outer to inner sizes).
-  SyncAttributesToWidget();
+  // Note that we rely on ChromeObserver having already initialized for
+  // LoadPersistentWindowState() to deal with window sizes properly.
+  SyncOneShotAttributesToWidget();
   LoadPersistentWindowState();
   if (mWindow) {
     SizeShell();
@@ -2346,7 +2231,6 @@ void AppWindow::IntrinsicallySizeShell(const CSSIntSize& aWindowDiff,
   if (!viewer) {
     return;
   }
-  RefPtr<nsDocShell> docShell = mDocShell;
 
   CSSIntCoord maxWidth = 0;
   CSSIntCoord maxHeight = 0;
@@ -2377,7 +2261,7 @@ void AppWindow::IntrinsicallySizeShell(const CSSIntSize& aWindowDiff,
 
   int32_t width = pc->CSSPixelsToDevPixels(size->width);
   int32_t height = pc->CSSPixelsToDevPixels(size->height);
-  SizeShellTo(docShell, width, height);
+  SetRootShellSize(width, height);
 
   // Update specified size for the final LoadPositionFromXUL call.
   aSpecWidth = size->width + aWindowDiff.width;
@@ -2429,11 +2313,16 @@ void AppWindow::SizeShell() {
 
   if (gotSize) {
     SetSpecifiedSize(CSSIntSize(specWidth, specHeight));
-  }
-
-  // If LoadSizeFromXUL set the size, mIntrinsicallySized will be false.
-  if (mIntrinsicallySized) {
+  } else if (mIntrinsicallySized) {
     IntrinsicallySizeShell(windowDiff, specWidth, specHeight);
+  } else if (IsClientSizedWindow() && mWindow) {
+    // Make sure we have our requested client size.
+    const auto requestedDevSize = LayoutDeviceIntSize::Round(
+        mRequestedClientSize * mWindow->GetDesktopToDeviceScale());
+    if (mWindow->SizeMode() == nsSizeMode_Normal &&
+        requestedDevSize != mWindow->GetClientSize()) {
+      SetRootShellSize(requestedDevSize.width, requestedDevSize.height);
+    }
   }
 
   // Now that we have set the window's final size, we can re-do its
@@ -2488,8 +2377,9 @@ void AppWindow::SizeShellToWithLimit(int32_t aDesiredWidth,
   // SetSize even when the size doesn't appear to change. A previous call that
   // has yet to complete can still change the size. We want the latest call to
   // define the final size.
-  SetSize(winWidth, winHeight, true);
-  mDominantClientSize = true;
+  auto clientSize = LayoutDeviceIntSize(winWidth, winHeight) -
+                    GetOuterToInnerSizeDifference(mWindow);
+  SetRootShellSize(clientSize.width, clientSize.height);
 }
 
 nsresult AppWindow::GetInitialOpenWindowInfo(
@@ -2530,7 +2420,6 @@ void AppWindow::WindowMoved(nsIWidget*, const LayoutDeviceIntPoint&) {
 
 void AppWindow::WindowResized(nsIWidget* aWidget,
                               const LayoutDeviceIntSize& aSize) {
-  mDominantClientSize = false;
   if (mDocShell) {
     mDocShell->SetPositionAndSize(0, 0, aSize.width, aSize.height, 0);
   }
@@ -2955,7 +2844,7 @@ void AppWindow::OnChromeLoaded() {
   nsresult rv = EnsureContentTreeOwner();
 
   if (NS_SUCCEEDED(rv)) {
-    SyncAttributesToWidget();
+    SyncOneShotAttributesToWidget();
     if (RefPtr ps = GetPresShell()) {
       // Sync window properties now, before showing the window.
       ps->SyncWindowPropertiesIfNeeded();
@@ -2968,8 +2857,8 @@ void AppWindow::OnChromeLoaded() {
       AddTooltipSupport();
     }
     // At this point the window may have been closed already during Show() or
-    // SyncAttributesToWidget(), so AppWindow::Destroy may already have been
-    // called. Take care!
+    // SyncOneShotAttributesToWidget(), so AppWindow::Destroy may already have
+    // been called. Take care!
   }
   mPersistentAttributesMask += AllPersistentAttributes();
 }
@@ -3027,7 +2916,10 @@ AppWindow::OnStateChange(nsIWebProgress* aProgress, nsIRequest* aRequest,
 NS_IMETHODIMP
 AppWindow::OnLocationChange(nsIWebProgress* aProgress, nsIRequest* aRequest,
                             nsIURI* aURI, uint32_t aFlags) {
-  MOZ_ASSERT_UNREACHABLE("notification excluded in AddProgressListener(...)");
+  // If our top document is navigating, reset our loading state.
+  if (aProgress == static_cast<nsIWebProgress*>(mDocShell)) {
+    mChromeLoaded = false;
+  }
   return NS_OK;
 }
 

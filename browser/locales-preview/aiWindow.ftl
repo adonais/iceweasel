@@ -132,7 +132,17 @@ ai-tasks-alert-delete-button =
 ai-tasks-alert-edit-button = Edit
 ai-tasks-alert-pause-button = Pause
 ai-tasks-alert-resume-button = Resume
-ai-tasks-alert-check-now-button = Check now
+ai-tasks-alert-check-now-button =
+  .label = Check now
+# Button in the create form. Pressing it fills in the task name and the
+# "Notify me when" field with a suggestion, replacing what is there.
+ai-tasks-alert-suggest-button = Write it for me
+# Label of the "Write it for me" button while the suggestion is being written.
+# Screen readers also announce it when the writing starts.
+ai-tasks-alert-suggest-generating-button = Generating…
+# Label of the "Write it for me" button once it has filled in the form.
+# Pressing it again writes a new suggestion.
+ai-tasks-alert-suggest-retry-button = Retry
 
 ## Dialog Headers - Titles for alert dialogs
 
@@ -148,16 +158,28 @@ ai-tasks-page-title = Tasks
 ai-tasks-add-alert-button = Create task
 ai-task-page-description = { -smart-window-brand-name } can watch prices and content on pages you choose. You’ll get a desktop notification when it finds a match.
 ai-tasks-no-monitors-title = { -smart-window-brand-name } tasks aren’t available in your region
-ai-tasks-no-monitors-message = Learn more <a data-l10n-name="smart-window-link">about Smart Window</a>.
+ai-tasks-no-monitors-message = Learn more <a data-l10n-name="smart-window-link">about { -smart-window-brand-name }</a>.
 ai-tasks-blocked-title = { -smart-window-brand-name } tasks are blocked in AI controls
 ai-task-page-no-alerts = Create a task to track prices or content on pages you choose. You’ll get notified when { -smart-window-brand-name } finds a match.
 ai-task-page-no-alerts-title = Watch what matters
+# Headings for the groups of tasks on the Tasks page.
+ai-tasks-group-monitors-active = Monitors · Active
+ai-tasks-group-monitors-paused = Monitors · Paused
+# Shown next to a group heading.
 # Variables:
-#   $count (number) - The number of tasks currently active
-ai-tasks-alerts-count = { $count ->
-    [one] { $count } task
-   *[other] { $count } tasks
-}
+#   $count (number) - The number of tasks in the group
+#   $limit (number) - The maximum number of tasks the group can hold
+ai-tasks-group-count-of-limit = { $count } of { $limit }
+# Shown next to a group heading.
+# Variables:
+#   $count (number) - The number of tasks in the group
+ai-tasks-group-count = { $count }
+# Button below a group of tasks that shows the rest of the group.
+# Variables:
+#   $count (number) - The number of tasks currently hidden
+ai-tasks-group-show-more = Show { $count } more
+# Button below an expanded group of tasks that hides all but the first few again.
+ai-tasks-group-show-less = Show less
 # Variables:
 #   $count (number) - The number of webpages being watched
 ai-tasks-alert-watching-pages = { $count ->
@@ -185,6 +207,8 @@ ai-tasks-alert-error-max-urls = { $maxUrls ->
 # Shown when creating or resuming a task is refused because the limit of
 # active tasks has been reached. Paused tasks don’t count toward the limit.
 ai-tasks-alert-error-active-limit = You’ve reached the limit of active tasks. Pause or delete one to add or resume another.
+# Shown next to the "Write it for me" button when no suggestion could be written
+ai-tasks-alert-error-suggestion-failed = Couldn’t write a suggestion. Try again.
 
 ## Accessibility - ARIA labels and accessibility text
 
@@ -309,7 +333,7 @@ ai-tasks-alert-history-error-network = { -smart-window-brand-name } couldn’t c
 
 ai-tasks-alert-history-error-timeout = The page took too long to respond. This task will try again at its next scheduled time.
 
-ai-tasks-alert-history-error-budget = { -smart-window-brand-name } has reached its daily check limit. This task will try again at its next scheduled time.
+ai-tasks-alert-history-error-budget = { -smart-window-brand-name } has reached its weekly check limit. This task will try again at its next scheduled time.
 
 ai-tasks-alert-history-error-rate-limit = { -smart-window-brand-name } has reached its request limit for now. This task will try again at its next scheduled time.
 
@@ -565,7 +589,7 @@ aiwindow-resume-card-tab-count =
 aiwindow-resume-card-more = More
     .aria-label = More options for { $text }
 aiwindow-resume-card-open-tabs = Open tabs
-aiwindow-resume-card-snooze = Snooze for now
+aiwindow-resume-card-snooze = Snooze until tomorrow
 # Variables:
 #   $text (String) - The journey title
 aiwindow-resume-card-resume = Resume
@@ -619,3 +643,10 @@ ai-clarifying-question-send =
     .label = Send
 ai-clarifying-question-close =
     .title = Close questions
+
+## Smart actions toolbar
+## Suggestions for the current page, shown under the navigation toolbar.
+
+smart-actions-toolbar =
+    .aria-label = Smart actions
+smart-actions-loading = Looking at this page…

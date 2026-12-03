@@ -477,6 +477,9 @@ inline StyleLoadData& StyleComputedUrl::MutLoadData() const {
 inline StyleCorsMode StyleComputedUrl::CorsMode() const {
   return _0._0->cors_mode;
 }
+inline StyleUrlInitiator StyleComputedUrl::Initiator() const {
+  return _0._0->initiator;
+}
 inline nsIURI* StyleComputedUrl::GetURI() const { return _0.GetURI(); }
 
 inline bool StyleComputedUrl::IsLocalRef() const {
@@ -1584,6 +1587,16 @@ inline bool StyleNumericType::MatchesNumber() const {
 inline bool StyleNumericType::operator==(const StyleNumericType& aOther) const {
   return ArrayEqual(exponents, aOther.exponents) &&
          percent_hint == aOther.percent_hint;
+}
+
+inline bool BackgroundClipIncludesText(StyleBackgroundClip aClip) {
+  return aClip == StyleBackgroundClip::Text ||
+         aClip == StyleBackgroundClip::BorderAreaText;
+}
+
+inline bool BackgroundClipIncludesBorderArea(StyleBackgroundClip aClip) {
+  return aClip == StyleBackgroundClip::BorderArea ||
+         aClip == StyleBackgroundClip::BorderAreaText;
 }
 
 }  // namespace mozilla

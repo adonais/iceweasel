@@ -390,9 +390,17 @@ class ModuleLoaderBase : public nsISupports {
 
   ResolvedModuleSet* GetResolvedModuleSet();
 
-  void MovePreloadedSetToResolvedSet(ModuleLoadRequest* aRootRequest);
+  // Called when a preloaded module script is reused by a normal load. Clear the
+  // preload flag of aModuleScript and move its preloaded resolved set, if any,
+  // into the global's resolved module set.
+  void MovePreloadedSetToResolvedSet(ModuleScript* aModuleScript);
 
-  void ClearPreloadedModuleGraph(ModuleLoadRequest* aRootRequest);
+  // Called for each module preload removed before registering an import map.
+  // The preloaded module scripts stay in the module map, but the state computed
+  // while preloading is reset, as the new import map may change how their
+  // specifiers resolve: the [[LoadedModules]] and status of each module that is
+  // still a preload, their preloaded resolved sets, and the root's errors.
+  void ResetPreloadedModuleGraph(ModuleLoadRequest* aRootRequest);
 
   // Returns true if the module for given module key is already fetched.
   bool IsModuleFetched(const ModuleMapKey& key) const;
@@ -449,6 +457,11 @@ class ModuleLoaderBase : public nsISupports {
                                      JS::ColumnNumberOneOrigin aColumnNumber);
   static bool FinishLoadingImportedModule(JSContext* aCx,
                                           ModuleLoadRequest* aRequest);
+  static bool FinishLoadingImportedModuleFailed(JSContext* aCx,
+                                                Handle<Value> aPayload,
+                                                Handle<Value> aError);
+  static bool FinishLoadingImportedModuleFailedWithPendingException(
+      JSContext* aCx, Handle<Value> aPayload);
 
   static bool HostPopulateImportMeta(JSContext* aCx,
                                      Handle<JSObject*> aModuleRecord,
@@ -475,22 +488,24 @@ class ModuleLoaderBase : public nsISupports {
   bool IsModuleFetching(const ModuleMapKey& key) const;
   void WaitForModuleFetch(ModuleLoadRequest* aRequest);
 
-  void AddToPreloadedResolvedSet(
-      ModuleLoadRequest* aRootRequest,
-      mozilla::UniquePtr<SpecifierResolutionRecord> aRecord);
-
   void AddToGlobalResolvedSet(
       mozilla::UniquePtr<SpecifierResolutionRecord> aRecord);
 
   // https://html.spec.whatwg.org/#add-module-to-resolved-module-set
-  // The aHostDefined argument is for determining if this is resolved during
-  // preloading.
+  //
+  // aReferrerFetchInfo is the ScriptFetchInfo of whichever script performed
+  // this resolution. If it's still part of an active preload, the record is
+  // attributed to it directly, so it can be migrated or discarded alongside
+  // the rest of that module's own preloaded state; otherwise (including a
+  // null aReferrerFetchInfo, e.g. a dynamic import with no referrer) it goes
+  // straight into the global resolved set.
   void AddToResolvedModuleSet(
       mozilla::UniquePtr<SpecifierResolutionRecord> aRecord,
-      Handle<Value> aHostDefined = UndefinedHandleValue);
+      ScriptFetchInfo* aReferrerFetchInfo);
 
-  void ResetPreloadFlag(nsIURI* aURI);
-  void ResetPreloadedModule(nsIURI* aURI);
+  // Migrates aFetchInfo's preloaded resolved set, if any, into the global
+  // resolved module set.
+  void MigratePreloadedResolvedSet(ScriptFetchInfo* aFetchInfo);
 
  protected:
   void SetModuleFetchStarted(ModuleLoadRequest* aRequest);

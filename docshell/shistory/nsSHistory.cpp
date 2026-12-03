@@ -73,7 +73,7 @@ using namespace mozilla::dom;
 
 static constexpr const char* kObservedPrefs[] = {
     PREF_SHISTORY_SIZE, PREF_SHISTORY_MAX_TOTAL_VIEWERS,
-    PREF_FISSION_BFCACHEINPARENT, nullptr};
+    PREF_FISSION_BFCACHEINPARENT};
 
 static int32_t gHistoryMaxSize = 50;
 
@@ -615,7 +615,7 @@ void nsSHistory::WalkContiguousEntriesInOrder(
     return;
   }
 
-  nsCOMPtr<nsIURI> targetURI = entry->GetURIOrInheritedForAboutBlank();
+  nsCOMPtr<nsIURI> targetURI = entry->GetURIOrInheritedForAboutBlankOrSrcdoc();
   AutoTArray<SessionHistoryEntry*, 16> previousEntries;
 
   // Walk backward to find the entries that have the same origin as the
@@ -624,7 +624,8 @@ void nsSHistory::WalkContiguousEntriesInOrder(
   while (RefPtr previousEntry =
              shistory->FindLeftmostAdjacentContiguousEntryFor(
                  current, SearchDirection::Left)) {
-    nsCOMPtr<nsIURI> uri = previousEntry->GetURIOrInheritedForAboutBlank();
+    nsCOMPtr<nsIURI> uri =
+        previousEntry->GetURIOrInheritedForAboutBlankOrSrcdoc();
     if (NS_FAILED(nsContentUtils::GetSecurityManager()->CheckSameOriginURI(
             targetURI, uri, false, false))) {
       break;
@@ -647,7 +648,7 @@ void nsSHistory::WalkContiguousEntriesInOrder(
   // input entry.
   while ((entry = shistory->FindLeftmostAdjacentContiguousEntryFor(
               entry, SearchDirection::Right))) {
-    nsCOMPtr<nsIURI> uri = entry->GetURIOrInheritedForAboutBlank();
+    nsCOMPtr<nsIURI> uri = entry->GetURIOrInheritedForAboutBlankOrSrcdoc();
     if (NS_FAILED(nsContentUtils::GetSecurityManager()->CheckSameOriginURI(
             targetURI, uri, false, false))) {
       break;
@@ -677,7 +678,7 @@ void nsSHistory::WalkClosestContiguousEntriesFrom(
     return;
   }
 
-  nsCOMPtr<nsIURI> targetURI = entry->GetURIOrInheritedForAboutBlank();
+  nsCOMPtr<nsIURI> targetURI = entry->GetURIOrInheritedForAboutBlankOrSrcdoc();
 
   // Walk backward to find the entries that have the same origin as the
   // input entry.
@@ -686,7 +687,7 @@ void nsSHistory::WalkClosestContiguousEntriesFrom(
                entry, SearchDirection::Left);
        current; current = shistory->FindClosestAdjacentContiguousEntryFor(
                     current, SearchDirection::Left)) {
-    nsCOMPtr<nsIURI> uri = current->GetURIOrInheritedForAboutBlank();
+    nsCOMPtr<nsIURI> uri = current->GetURIOrInheritedForAboutBlankOrSrcdoc();
     if (NS_FAILED(nsContentUtils::GetSecurityManager()->CheckSameOriginURI(
             targetURI, uri, false, false))) {
       break;
@@ -703,7 +704,7 @@ void nsSHistory::WalkClosestContiguousEntriesFrom(
                entry, SearchDirection::Right);
        current; current = shistory->FindClosestAdjacentContiguousEntryFor(
                     current, SearchDirection::Right)) {
-    nsCOMPtr<nsIURI> uri = current->GetURIOrInheritedForAboutBlank();
+    nsCOMPtr<nsIURI> uri = current->GetURIOrInheritedForAboutBlankOrSrcdoc();
     if (NS_FAILED(nsContentUtils::GetSecurityManager()->CheckSameOriginURI(
             targetURI, uri, false, false))) {
       break;
@@ -1369,6 +1370,11 @@ static void FinishRestore(CanonicalBrowsingContext* aBrowsingContext,
       do_QueryInterface(aBrowsingContext->GetEmbedderElement());
   if (frameLoaderOwner && aFrameLoader->GetMaybePendingBrowsingContext() &&
       CanRestoreFrameLoader(aFrameLoader) && indexOfHistoryLoad >= 0) {
+    WindowGlobalParent* previousWindowGlobal =
+        aBrowsingContext->GetCurrentWindowGlobal();
+    nsCOMPtr<nsIPrincipal> previousDocumentPrincipal =
+        previousWindowGlobal ? previousWindowGlobal->DocumentPrincipal()
+                             : nullptr;
     RefPtr<BrowsingContextWebProgress> webProgress =
         aBrowsingContext->GetWebProgress();
     if (webProgress) {
@@ -1478,7 +1484,8 @@ static void FinishRestore(CanonicalBrowsingContext* aBrowsingContext,
       currentFrameLoader->Destroy();
     }
 
-    loadingBC->ReactivateDocuments(aEntry, currentSHEntry);
+    loadingBC->ReactivateDocuments(aEntry, currentSHEntry,
+                                   previousDocumentPrincipal);
 
     if (bounceTrackingState) {
       DebugOnly<nsresult> rv = bounceTrackingState->OnBFCacheRestored();

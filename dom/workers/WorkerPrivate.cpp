@@ -1440,17 +1440,10 @@ void WorkerPrivate::EvictFromBFCache() {
   runnable->Dispatch(this);
 }
 
-nsresult WorkerPrivate::SetCSPFromHeaderValues(
-    const nsACString& aCSPHeaderValue,
-    const nsACString& aCSPReportOnlyHeaderValue) {
+nsresult WorkerPrivate::SetPolicyContainerFromHeaders(
+    const PolicyContainer::Headers& aHeaders) {
   AssertIsOnMainThread();
   MOZ_DIAGNOSTIC_ASSERT(!mLoadInfo.mPolicyContainer);
-
-  NS_ConvertASCIItoUTF16 cspHeaderValue(aCSPHeaderValue);
-  NS_ConvertASCIItoUTF16 cspROHeaderValue(aCSPReportOnlyHeaderValue);
-
-  nsresult rv;
-  nsCOMPtr<nsIContentSecurityPolicy> csp = new nsCSPContext();
 
   // First, we try to query the URI from the Principal, but
   // in case selfURI remains empty (e.g in case the Principal
@@ -1468,36 +1461,10 @@ nsresult WorkerPrivate::SetCSPFromHeaderValues(
   }
   MOZ_ASSERT(selfURI, "need a self URI for CSP");
 
-  rv = csp->SetRequestContextWithPrincipal(mLoadInfo.mPrincipal, selfURI, ""_ns,
-                                           0);
-  NS_ENSURE_SUCCESS(rv, rv);
+  RefPtr<PolicyContainer> policyContainer =
+      MOZ_TRY(PolicyContainer::CreateForNonDocument(mLoadInfo.mPrincipal,
+                                                    selfURI, aHeaders));
 
-  // If there's a CSP header, apply it.
-  if (!cspHeaderValue.IsEmpty()) {
-    rv = CSP_AppendCSPFromHeader(csp, cspHeaderValue, false);
-    NS_ENSURE_SUCCESS(rv, rv);
-  }
-  // If there's a report-only CSP header, apply it.
-  if (!cspROHeaderValue.IsEmpty()) {
-    rv = CSP_AppendCSPFromHeader(csp, cspROHeaderValue, true);
-    NS_ENSURE_SUCCESS(rv, rv);
-  }
-
-  RefPtr<extensions::WebExtensionPolicy> addonPolicy;
-
-  if (basePrin) {
-    addonPolicy = basePrin->AddonPolicy();
-  }
-
-  // For extension workers there aren't any csp header values,
-  // instead it will inherit the Extension CSP.
-  if (addonPolicy) {
-    csp->AppendPolicy(addonPolicy->BaseCSP(), false, false);
-    csp->AppendPolicy(addonPolicy->ExtensionPageCSP(), false, false);
-  }
-
-  RefPtr policyContainer = MakeRefPtr<PolicyContainer>();
-  policyContainer->SetCSP(csp);
   return SetPolicyContainerOnMainThread(policyContainer);
 }
 
@@ -2753,6 +2720,8 @@ void WorkerPrivate::UpdateIsOnContentBlockingAllowList(
             shouldResistFingerprinting;
         ref->Private()->mLoadInfo.mShouldResistFingerprinting =
             shouldResistFingerprinting;
+        ref->Private()->mFontVisibilityProvider->SetShouldResistFingerprinting(
+            shouldResistFingerprinting);
       }));
 
   /* From:
@@ -2955,7 +2924,7 @@ WorkerPrivate::WorkerPrivate(
       mIsPrivilegedAddonGlobal(false),
       mTopLevelWorkerFinishedRunnableCount(0),
       mWorkerFinishedRunnableCount(0),
-      mFontVisibility(ComputeFontVisibility()) {
+      mFontVisibilityProvider(new WorkerFontVisibilityProvider(*this)) {
   LOG(WorkerLog(), ("WorkerPrivate::WorkerPrivate [%p]", this));
   MOZ_ASSERT_IF(!IsDedicatedWorker(), NS_IsMainThread());
 
@@ -5136,7 +5105,6 @@ bool WorkerPrivate::ChangePeerConnectionsInternal(bool aHasPeerConnections) {
 void WorkerPrivate::PropagateStorageAccessPermissionGrantedInternal() {
   auto data = mWorkerThreadAccessible.Access();
 
-  mLoadInfo.mUseRegularPrincipal = true;
   mLoadInfo.mUsingStorageAccess = true;
 
   WorkerGlobalScope* globalScope = GlobalScope();
@@ -6819,7 +6787,7 @@ void WorkerPrivate::DumpCrashInformation(nsACString& aString) {
     if (workerRef->IsPreventingShutdown()) {
       aString.Append("|");
       aString.Append(workerRef->Name());
-      const nsCString status = GET_WORKERREF_DEBUG_STATUS(workerRef);
+      const nsCString& status = GET_WORKERREF_DEBUG_STATUS(workerRef);
       if (!status.IsEmpty()) {
         aString.Append("[");
         aString.Append(status);
@@ -7162,35 +7130,14 @@ WorkerPrivate::AutoPushEventLoopGlobal::~AutoPushEventLoopGlobal() {
   data->mCurrentEventLoopGlobal = std::move(mOldEventLoopGlobal);
 }
 
-// FontVisibilityProvider implementation
-FontVisibility WorkerPrivate::GetFontVisibility() const {
-  return mFontVisibility;
-}
-
-void WorkerPrivate::ReportBlockedFontFamily(const nsCString& aMsg) const {
-  MOZ_LOG(gFingerprinterDetection, mozilla::LogLevel::Info, ("%s", aMsg.get()));
-  nsContentUtils::ReportToConsoleByWindowID(NS_ConvertUTF8toUTF16(aMsg),
-                                            nsIScriptError::warningFlag,
-                                            "Security"_ns, WindowID());
-}
-
-bool WorkerPrivate::IsChrome() const { return IsChromeWorker(); }
-
-bool WorkerPrivate::IsPrivateBrowsing() const {
-  return mLoadInfo.mOriginAttributes.IsPrivateBrowsing();
-}
-
-nsICookieJarSettings* WorkerPrivate::GetCookieJarSettings() const {
-  return CookieJarSettings();
-}
-
-Maybe<FontVisibility> WorkerPrivate::MaybeInheritFontVisibility() const {
-  if (mParent) {
+static Maybe<FontVisibility> InheritedWorkerFontVisibility(
+    const WorkerPrivate& aWorkerPrivate) {
+  if (WorkerPrivate* parent = aWorkerPrivate.GetParent()) {
     // If we have a parent, we inherit the parent's font visibility.
-    return Some(mParent->GetFontVisibility());
+    return Some(parent->GetFontVisibility());
   }
 
-  dom::Document* doc = GetDocument();
+  dom::Document* doc = aWorkerPrivate.GetDocument();
   if (!doc) {
     return Nothing();
   }
@@ -7201,7 +7148,55 @@ Maybe<FontVisibility> WorkerPrivate::MaybeInheritFontVisibility() const {
   return Some(presContext->GetFontVisibility());
 }
 
-void WorkerPrivate::UserFontSetUpdated(gfxUserFontEntry*) {}
+WorkerFontVisibilityProvider::WorkerFontVisibilityProvider(
+    const WorkerPrivate& aWorkerPrivate)
+    : mShouldResistFingerprinting(
+          aWorkerPrivate.mLoadInfo.mShouldResistFingerprinting),
+      mOverriddenFingerprintingSettings(
+          aWorkerPrivate.mLoadInfo.mOverriddenFingerprintingSettings),
+      mIsChrome(aWorkerPrivate.IsChromeWorker()),
+      mIsPrivateBrowsing(aWorkerPrivate.IsPrivateBrowsing()),
+      mWindowID(aWorkerPrivate.WindowID()),
+      mCookieJarSettings(aWorkerPrivate.CookieJarSettings()),
+      mInheritedFontVisibility(InheritedWorkerFontVisibility(aWorkerPrivate)),
+      mFontVisibility(ComputeFontVisibility()) {}
+
+FontVisibility WorkerFontVisibilityProvider::GetFontVisibility() const {
+  return mFontVisibility;
+}
+
+bool WorkerFontVisibilityProvider::ShouldResistFingerprinting(
+    RFPTarget aTarget) const {
+  return mShouldResistFingerprinting &&
+         nsRFPService::IsRFPEnabledFor(mIsPrivateBrowsing, aTarget,
+                                       mOverriddenFingerprintingSettings);
+}
+
+void WorkerFontVisibilityProvider::ReportBlockedFontFamily(
+    const nsCString& aMsg) const {
+  MOZ_LOG(gFingerprinterDetection, mozilla::LogLevel::Info, ("%s", aMsg.get()));
+  nsContentUtils::ReportToConsoleByWindowID(NS_ConvertUTF8toUTF16(aMsg),
+                                            nsIScriptError::warningFlag,
+                                            "Security"_ns, mWindowID);
+}
+
+bool WorkerFontVisibilityProvider::IsChrome() const { return mIsChrome; }
+
+bool WorkerFontVisibilityProvider::IsPrivateBrowsing() const {
+  return mIsPrivateBrowsing;
+}
+
+nsICookieJarSettings* WorkerFontVisibilityProvider::GetCookieJarSettings()
+    const {
+  return mCookieJarSettings;
+}
+
+Maybe<FontVisibility> WorkerFontVisibilityProvider::MaybeInheritFontVisibility()
+    const {
+  return mInheritedFontVisibility;
+}
+
+void WorkerFontVisibilityProvider::UserFontSetUpdated(gfxUserFontEntry*) {}
 
 // -----------------------------------------------------------------------------
 // AutoSyncLoopHolder

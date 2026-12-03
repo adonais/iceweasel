@@ -955,6 +955,18 @@ static bool RecomputePosition(nsIFrame* aFrame) {
     } else {
       MOZ_ASSERT(display->IsRelativelyPositionedStyle(),
                  "Unexpected type of positioning");
+      // Percentage block-axis insets might get treated as auto if the bsize is
+      // indefinite during reflow, but we can't easily know that from here, so
+      // reflow instead.
+      const auto* pos = aFrame->StylePosition();
+      const auto params = AnchorPosOffsetResolutionParams::UseCBFrameSize(
+          AnchorPosResolutionParams::From(aFrame));
+      const WritingMode cbWM = aFrame->GetContainingBlock()->GetWritingMode();
+      for (const auto side : {LogicalSide::BStart, LogicalSide::BEnd}) {
+        if (pos->GetAnchorResolvedInset(side, cbWM, params)->HasPercent()) {
+          return false;
+        }
+      }
       for (nsIFrame* cont = aFrame; cont;
            cont = nsLayoutUtils::GetNextContinuationOrIBSplitSibling(cont)) {
         nsIFrame* cb = cont->GetContainingBlock();
@@ -1037,11 +1049,11 @@ static bool RecomputePosition(nsIFrame* aFrame) {
   availSize.BSize(frameWM) = NS_UNCONSTRAINEDSIZE;
 
   ViewportFrame* viewport = do_QueryFrame(parentFrame);
-  nsSize cbSize =
-      viewport
-          ? viewport->GetContainingBlockAdjustedForScrollbars(parentReflowInput)
-                .Size()
-          : aFrame->GetContainingBlock()->GetSize();
+  nsSize cbSize = viewport ? viewport
+                                 ->GetContainingBlockAdjustedForScrollbars(
+                                     parentReflowInput, aFrame)
+                                 .Size()
+                           : aFrame->GetContainingBlock()->GetSize();
   const nsMargin& parentBorder =
       parentReflowInput.mStyleBorder->GetComputedBorder();
   cbSize -= nsSize(parentBorder.LeftRight(), parentBorder.TopBottom());
@@ -1219,10 +1231,9 @@ static nsIFrame* ContainingBlockForFrame(nsIFrame* aFrame) {
     return insertionFrame;
   }
   // Generally frames with a different insertion frame are hard to deal with,
-  // but scrollframes are easy because the containing block is just the
-  // insertion frame.
-  if (aFrame->IsScrollContainerFrame()) {
-    return insertionFrame;
+  // but scrollframes use the scrolled frame.
+  if (ScrollContainerFrame* sf = do_QueryFrame(aFrame)) {
+    return sf->GetScrolledFrame();
   }
   // Table cell frames are also easy because the containing block is
   // the frame itself.
@@ -3314,7 +3325,7 @@ void RestyleManager::DoProcessPendingRestyles(ServoTraversalFlags aFlags) {
     doc->ClearServoRestyleRoot();
     ClearSnapshots();
 
-    while (!currentChanges.IsEmpty()) {
+    do {
       ProcessRestyledFrames(currentChanges);
       MOZ_ASSERT(currentChanges.IsEmpty());
       for (ReentrantChange& change : newChanges) {
@@ -3330,7 +3341,7 @@ void RestyleManager::DoProcessPendingRestyles(ServoTraversalFlags aFlags) {
                                     change.mContent, change.mHint);
       }
       newChanges.Clear();
-    }
+    } while (!currentChanges.IsEmpty());
 
     mReentrantChanges = nullptr;
 

@@ -9,11 +9,7 @@ browser.jar:
 
    content/browser/preferences/main.js
    content/browser/preferences/translations.js
-   content/browser/preferences/search.js
-   content/browser/preferences/privacy.js
-   content/browser/preferences/sync.js
    content/browser/preferences/iceweasel.js
-   content/browser/preferences/moreFromMozilla.js
    content/browser/preferences/fxaPairDevice.xhtml
    content/browser/preferences/fxaPairDevice.js
    content/browser/preferences/findInPage.js
@@ -56,7 +52,6 @@ browser.jar:
    content/browser/preferences/config/SettingPaneManager.mjs            (config/SettingPaneManager.mjs)
    content/browser/preferences/widgets/browser-language-restart-message.mjs          (widgets/browser-language-restart-message/browser-language-restart-message.mjs)
    content/browser/preferences/widgets/browser-language-restart-message.css          (widgets/browser-language-restart-message/browser-language-restart-message.css)
-   content/browser/preferences/widgets/dialog-button.mjs                (widgets/dialog-button/dialog-button.mjs)
    content/browser/preferences/widgets/placeholder-message.mjs          (widgets/placeholder-message/placeholder-message.mjs)
    content/browser/preferences/widgets/placeholder-message.css          (widgets/placeholder-message/placeholder-message.css)
    content/browser/preferences/widgets/nav-notice.mjs                   (widgets/nav-notice/nav-notice.mjs)

@@ -791,7 +791,7 @@ bool BaseCompiler::endFunction() {
   JitSpew(JitSpew_Codegen, "# endFunction: start of function epilogue");
 
   // Always branch to returnLabel_.
-  masm.breakpoint();
+  masm.crash();
 
   // Patch the add in the prologue so that it checks against the correct
   // frame size. Flush the constant pool in case it needs to be patched.
@@ -1088,7 +1088,7 @@ void BaseCompiler::insertPerFunctionDebugStub() {
 
   // Jump to the per-module debug stub, which calls onwards to C++ land.
   masm.bind(&L);
-  masm.jump(Address(InstanceReg, Instance::offsetOfDebugStub()));
+  masm.tailJump(Address(InstanceReg, Instance::offsetOfDebugStub()));
 }
 
 void BaseCompiler::saveRegisterReturnValues(const ResultType& resultType) {

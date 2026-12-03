@@ -2,10 +2,6 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this file,
  * You can obtain one at http://mozilla.org/MPL/2.0/. */
 
-#if (_M_IX86_FP >= 1) || defined(__SSE__) || defined(_M_AMD64) || defined(__amd64__)
-#include <xmmintrin.h>
-#endif
-
 #include "DOMIntersectionObserver.h"
 
 #include "NonCustomCSSPropertyId.h"
@@ -93,7 +89,7 @@ DOMIntersectionObserver::DOMIntersectionObserver(
 }
 
 bool DOMIntersectionObserver::HasOwnerInCCGenerationDocument() const {
-  for (const Element* target : mObservationTargets) {
+  for (const auto& [target, thresholdIndex] : mObservationTargets) {
     if (nsCCUncollectableMarker::IsInCCGenerationDocument(*target)) {
       return true;
     }
@@ -289,21 +285,13 @@ void DOMIntersectionObserver::GetThresholds(nsTArray<double>& aRetVal) {
 }
 
 bool DOMIntersectionObserver::Observes(Element& aTarget) const {
-  return mObservationTargetMap.Contains(&aTarget);
+  return mObservationTargets.Has(&aTarget);
 }
 
 // https://w3c.github.io/IntersectionObserver/#observe-target-element
 void DOMIntersectionObserver::Observe(Element& aTarget) {
   // 1. If target is in observer’s internal [[ObservationTargets]] slot, return.
-  bool wasPresent =
-      mObservationTargetMap.WithEntryHandle(&aTarget, [](auto handle) {
-        if (handle.HasEntry()) {
-          return true;
-        }
-        handle.Insert(Uninitialized);
-        return false;
-      });
-  if (wasPresent) {
+  if (mObservationTargets.Has(&aTarget)) {
     return;
   }
 
@@ -319,9 +307,7 @@ void DOMIntersectionObserver::Observe(Element& aTarget) {
     static_cast<DOMIntersectionObserver*>(aObserver)->UnlinkTarget(
         *aTarget->AsElement());
   });
-  mObservationTargets.AppendElement(&aTarget);
-
-  MOZ_ASSERT(mObservationTargets.Length() == mObservationTargetMap.Count());
+  mObservationTargets.Set(&aTarget, Uninitialized);
 
   Connect();
   if (mDocument) {
@@ -336,17 +322,13 @@ void DOMIntersectionObserver::Unobserve(Element& aTarget) {
   // 1. Remove the IntersectionObserverRegistration record whose observer
   // property is equal to this from target’s internal
   // [[RegisteredIntersectionObservers]] slot, if present.
-  if (!mObservationTargetMap.Remove(&aTarget)) {
+  // 2. Remove target from this’s internal [[ObservationTargets]] slot, if
+  // present
+  if (!mObservationTargets.Delete(&aTarget)) {
     return;
   }
 
-  // 2. Remove target from this’s internal [[ObservationTargets]] slot, if
-  // present
-  mObservationTargets.RemoveElement(&aTarget);
-
   aTarget.UnbindObject(this);
-
-  MOZ_ASSERT(mObservationTargets.Length() == mObservationTargetMap.Count());
 
   if (mObservationTargets.IsEmpty()) {
     Disconnect();
@@ -360,8 +342,7 @@ void DOMIntersectionObserver::UnlinkTarget(Element& aTarget) {
   // property is equal to this from target’s internal
   // [[RegisteredIntersectionObservers]] slot.
   // 2. Remove target from this’s internal [[ObservationTargets]] slot.
-  mObservationTargets.RemoveElement(&aTarget);
-  mObservationTargetMap.Remove(&aTarget);
+  mObservationTargets.Delete(&aTarget);
 
   if (mObservationTargets.IsEmpty()) {
     Disconnect();
@@ -387,7 +368,7 @@ void DOMIntersectionObserver::Disconnect() {
 
   mConnected = false;
   // 1. For each target in this’s internal [[ObservationTargets]] slot:
-  for (Element* target : mObservationTargets) {
+  for (const auto& [target, thresholdIndex] : mObservationTargets) {
     // 2. Remove the IntersectionObserverRegistration record whose observer
     // property is equal to this from target’s internal
     // [[RegisteredIntersectionObservers]] slot.
@@ -396,7 +377,6 @@ void DOMIntersectionObserver::Disconnect() {
   }
 
   mObservationTargets.Clear();
-  mObservationTargetMap.Clear();
   if (mDocument) {
     mDocument->RemoveIntersectionObserver(*this);
   }
@@ -933,18 +913,10 @@ void DOMIntersectionObserver::Update(Document& aDocument,
 
   // 2. For each target in observer’s internal [[ObservationTargets]] slot,
   // processed in the same order that observe() was called on each target:
-  for (auto it = mObservationTargets.begin(); it != mObservationTargets.end();) {
-    Element* target = *it;
-    ++it;
-
+  mObservationTargets.ForEachLiveEntry([&](auto& aObservation) {
+    auto& [target, previousThresholdIndex] = aObservation;
     // 2.1 - 2.4.
     IntersectionOutput output = Intersect(input, *target);
-
-#if (_M_IX86_FP >= 1) || defined(__SSE__) || defined(_M_AMD64) || defined(__amd64__)
-    if (it != mObservationTargets.end()) {
-      _mm_prefetch((char *)*it, _MM_HINT_T0);
-    }
-#endif
 
     // 2.5. Let targetArea be targetRect’s area.
     int64_t targetArea = (int64_t)output.mTargetRect.Width() *
@@ -998,13 +970,8 @@ void DOMIntersectionObserver::Update(Document& aDocument,
     }
 
     // Steps 2.10 - 2.15.
-    bool updated = false;
-    if (auto entry = mObservationTargetMap.Lookup(target)) {
-      updated = entry.Data() != thresholdIndex;
-      entry.Data() = thresholdIndex;
-    } else {
-      MOZ_ASSERT_UNREACHABLE("Target not properly registered?");
-    }
+    const bool updated = previousThresholdIndex != thresholdIndex;
+    previousThresholdIndex = thresholdIndex;
 
     if (updated) {
       // See https://github.com/w3c/IntersectionObserver/issues/432 about
@@ -1016,7 +983,7 @@ void DOMIntersectionObserver::Update(Document& aDocument,
           output.mTargetRect, output.mIntersectionRect, thresholdIndex > 0,
           intersectionRatio);
     }
-  }
+  });
 }
 
 void DOMIntersectionObserver::QueueIntersectionObserverEntry(

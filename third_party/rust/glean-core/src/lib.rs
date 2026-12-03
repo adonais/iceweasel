@@ -369,6 +369,38 @@ pub trait GleanEventListener: Send {
     fn on_event_recorded(&self, id: String);
 }
 
+/// Embedders may optionally supply an object that implements this interface to
+/// provide external backup storage for Glean internal data.
+pub trait ExternalBackup: Send + std::fmt::Debug {
+    /// Store `value` under the key `key`.
+    fn store(&self, key: String, value: String);
+
+    /// Retrieve the most recent value stored for `key`.
+    /// Returns nothing if there is no value.
+    fn load(&self, key: String) -> Option<String>;
+
+    /// Clear the stored value for `key`.
+    fn clear(&self, key: String);
+
+    /// Clear all values for all keys previously stored.
+    fn clear_all(&self);
+
+    /// TEMPORARY ONLY FOR A LITTLE WHILE
+    /// Should we actually use the value for the client_id we asked for
+    /// ( if there even is one )?
+    fn should_apply_stored_client_id(&self) -> bool;
+}
+
+impl malloc_size_of::MallocSizeOf for dyn ExternalBackup {
+    fn size_of(&self, _ops: &mut malloc_size_of::MallocSizeOfOps) -> usize {
+        // We don't know how big this is or is going to be.
+        // We'd like to be able to report it, just in case it's large,
+        // but we expect in most cases for this to be a very small constant value.
+        // So let's approixmate that with 0.
+        0
+    }
+}
+
 /// Initializes Glean.
 ///
 /// # Arguments
@@ -381,8 +413,9 @@ pub fn glean_initialize(
     cfg: InternalConfiguration,
     client_info: ClientInfoMetrics,
     callbacks: Box<dyn OnGleanEvents>,
+    backup: Option<Box<dyn ExternalBackup>>,
 ) {
-    initialize_inner(cfg, client_info, callbacks);
+    initialize_inner(cfg, client_info, callbacks, backup);
 }
 
 /// Shuts down Glean in an orderly fashion.
@@ -413,6 +446,7 @@ fn initialize_inner(
     cfg: InternalConfiguration,
     client_info: ClientInfoMetrics,
     callbacks: Box<dyn OnGleanEvents>,
+    backup: Option<Box<dyn ExternalBackup>>,
 ) {
     if was_initialize_called() {
         log::error!("Glean should not be initialized multiple times");
@@ -437,7 +471,7 @@ fn initialize_inner(
             None
         };
 
-        let glean = match Glean::new(cfg) {
+        let glean = match Glean::new(cfg, backup) {
             Ok(glean) => glean,
             Err(err) => {
                 log::error!("Failed to initialize Glean: {}", err);
@@ -609,26 +643,39 @@ fn initialize_inner(
         // that shutdown() depends on. At time of writing that's only setting up
         // the global Glean, but it is probably best to flush the preinit queue
         // as late as possible in the glean.init thread.
-        match dispatcher::flush_init() {
-            Ok(task_count) if task_count > 0 => {
-                core::with_glean(|glean| {
-                    glean_metrics::error::preinit_tasks_overflow.add_sync(glean, task_count as i32);
-                });
+        //
+        // bug 2072668: Anything recorded at this point runs as the final preinit task on the dispatcher, rather than
+        // directly on this thread. That way it runs after any preinit tasks, and before anything a concurrent
+        // `shutdown()` waits on, so the database is still open. Recording it after the flush could race with
+        // `shutdown()`.
+        let submit_health_ping = !is_test_mode() && internal_pings_enabled;
+        let flushed = dispatcher::flush_init(move |overflow_count| {
+            let sent = core::with_glean(|glean| {
+                // This needs to be recorded before the health ping is submitted, as it is sent in that ping.
+                if overflow_count > 0 {
+                    glean_metrics::error::preinit_tasks_overflow
+                        .add_sync(glean, overflow_count as i32);
+                }
+
+                // Now that Glean is initialized, we can capture the directory info from the pre_init phase and send
+                // it in a health ping with reason "pre_init".
+                submit_health_ping
+                    && record_dir_info_and_submit_health_ping(glean, dir_info, "pre_init")
+            });
+
+            // Need to separate access to the Glean object from access to global state.
+            // `trigger_upload` itself might lock the Glean object and we need to avoid that deadlock.
+            if sent {
+                let state = global_state().lock().unwrap();
+                if let Err(e) = state.callbacks.trigger_upload() {
+                    log::error!("Triggering upload failed. Error: {}", e);
+                }
             }
-            Ok(_) => {}
-            Err(err) => log::error!("Unable to flush the preinit queue: {}", err),
+        });
+        if let Err(err) = flushed {
+            log::error!("Unable to flush the preinit queue: {}", err);
         }
 
-        if !is_test_mode() && internal_pings_enabled {
-            // Now that Glean is initialized, we can capture the directory info from the pre_init phase and send it in
-            // a health ping with reason "pre_init".
-            record_dir_info_and_submit_health_ping(dir_info, "pre_init");
-
-            let state = global_state().lock().unwrap();
-            if let Err(e) = state.callbacks.trigger_upload() {
-                log::error!("Triggering upload failed. Error: {}", e);
-            }
-        }
         let state = global_state().lock().unwrap();
         state.callbacks.initialize_finished();
     })
@@ -1743,14 +1790,16 @@ fn collect_directory_info(path: &Path) -> Option<serde_json::Value> {
     }
 }
 
-fn record_dir_info_and_submit_health_ping(dir_info: Option<serde_json::Value>, reason: &str) {
-    core::with_glean(|glean| {
-        glean
-            .health_metrics
-            .data_directory_info
-            .set_sync(glean, dir_info.unwrap_or(serde_json::json!({})));
-        glean.internal_pings.health.submit_sync(glean, Some(reason));
-    });
+fn record_dir_info_and_submit_health_ping(
+    glean: &Glean,
+    dir_info: Option<serde_json::Value>,
+    reason: &str,
+) -> bool {
+    glean
+        .health_metrics
+        .data_directory_info
+        .set_sync(glean, dir_info.unwrap_or(serde_json::json!({})));
+    glean.internal_pings.health.submit_sync(glean, Some(reason))
 }
 
 /// Unused function. Not used on Android or iOS.

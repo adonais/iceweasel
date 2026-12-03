@@ -206,6 +206,8 @@ with modules["BASE"]:
     #  For unichar streams
     errors["NS_BASE_STREAM_BAD_CONVERSION"] = FAILURE(6)
     errors["NS_BASE_STREAM_WOULD_BLOCK"] = FAILURE(7)
+    #  Stream ended before the expected amount of data was read
+    errors["NS_BASE_STREAM_INCOMPLETE"] = FAILURE(8)
 
 
 # =======================================================================
@@ -934,6 +936,9 @@ with modules["SECURITY"]:
     # Error code for CSP
     errors["NS_ERROR_CSP_FORM_ACTION_VIOLATION"] = FAILURE(97)
     errors["NS_ERROR_CSP_FRAME_ANCESTOR_VIOLATION"] = FAILURE(98)
+
+    # Error code for Connection Allowlists
+    errors["NS_ERROR_CONNECTION_ALLOWLIST_VIOLATION"] = FAILURE(99)
 
     # Error code for Sub-Resource Integrity
     errors["NS_ERROR_SRI_CORRUPT"] = FAILURE(200)

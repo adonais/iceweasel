@@ -1060,7 +1060,8 @@ bool DrawTargetWebgl::IsValid() const {
   return mSharedContext && !mSharedContext->IsContextLost();
 }
 
-bool DrawTargetWebgl::CanCreate(const IntSize& aSize, SurfaceFormat aFormat) {
+bool DrawTargetWebgl::CanCreate(const IntSize& aSize, SurfaceFormat aFormat,
+                                bool aPreferAcceleration) {
   if (!gfxVars::UseAcceleratedCanvas2D()) {
     return false;
   }
@@ -1069,17 +1070,19 @@ bool DrawTargetWebgl::CanCreate(const IntSize& aSize, SurfaceFormat aFormat) {
     return false;
   }
 
-  // The interpretation of the min-size and max-size follows from the old
-  // SkiaGL prefs. First just ensure that the context is not unreasonably
-  // small.
-  static const int32_t kMinDimension = 16;
-  if (std::min(aSize.width, aSize.height) < kMinDimension) {
-    return false;
-  }
+  if (!aPreferAcceleration) {
+    // The interpretation of the min-size and max-size follows from the old
+    // SkiaGL prefs. First just ensure that the context is not unreasonably
+    // small.
+    static const int32_t kMinDimension = 16;
+    if (std::min(aSize.width, aSize.height) < kMinDimension) {
+      return false;
+    }
 
-  int32_t minSize = StaticPrefs::gfx_canvas_accelerated_min_size();
-  if (aSize.width * aSize.height < minSize * minSize) {
-    return false;
+    int32_t minSize = StaticPrefs::gfx_canvas_accelerated_min_size();
+    if (aSize.width * aSize.height < minSize * minSize) {
+      return false;
+    }
   }
 
   // Maximum pref allows 2 different options:
@@ -1096,9 +1099,9 @@ bool DrawTargetWebgl::CanCreate(const IntSize& aSize, SurfaceFormat aFormat) {
 already_AddRefed<DrawTargetWebgl> DrawTargetWebgl::Create(
     const IntSize& aSize, SurfaceFormat aFormat,
     const RefPtr<SharedContextWebgl>& aSharedContext,
-    const dom::ContentParentId& aContentId) {
+    const dom::ContentParentId& aContentId, bool aPreferAcceleration) {
   // Validate the size and format.
-  if (!CanCreate(aSize, aFormat)) {
+  if (!CanCreate(aSize, aFormat, aPreferAcceleration)) {
     return nullptr;
   }
 
@@ -1884,13 +1887,13 @@ bool SharedContextWebgl::CreateShaders() {
         "in highp vec2 v_cliptc;\n"
         "in highp vec2 v_texcoord;\n"
         "in highp vec4 v_texbounds;\n"
-        "in vec4 v_clipdist;\n"
-        "flat in vec2 v_gauss_coeffs;\n"
+        "in highp vec4 v_clipdist;\n"
+        "flat in highp vec2 v_gauss_coeffs;\n"
         "flat in ivec2 v_support;\n"
         "out vec4 out_FragColor;\n"
         "void main() {\n"
-        "  vec3 gauss_coeff = vec3(v_gauss_coeffs,\n"
-        "                          v_gauss_coeffs.y * v_gauss_coeffs.y);\n"
+        "  highp vec3 gauss_coeff = vec3(v_gauss_coeffs,\n"
+        "                                v_gauss_coeffs.y * v_gauss_coeffs.y);\n"
         "  bvec4 inside = greaterThanEqual(v_texbounds, vec4(0.0));\n"
         "  vec4 avg_color = texture(u_sampler, v_texcoord) *\n"
         "                   (all(inside.xy) ? gauss_coeff.x : 0.0);\n"
@@ -3334,7 +3337,11 @@ bool SharedContextWebgl::DrawRectAccel(
         // from a shared texture page.
         handle = AllocateTextureHandle(
             mCurrentTarget, format, texSize,
-            !aForceUpdate && surfacePattern.mExtendMode == ExtendMode::CLAMP);
+            !aForceUpdate && surfacePattern.mExtendMode == ExtendMode::CLAMP,
+            false,
+            mTargetHandle
+                ? mTargetHandle->GetBackingTexture()->GetWebGLTexture().get()
+                : nullptr);
         if (!handle) {
           MOZ_ASSERT(false);
           break;
@@ -3359,6 +3366,12 @@ bool SharedContextWebgl::DrawRectAccel(
                                   : handle->GetBounds().SafeIntersect(
                                         bounds + handle->GetBounds().TopLeft());
         backingSize = backing->GetSize();
+      }
+
+      // Cached masks can share a texture with the current filter input target.
+      if (mTargetHandle &&
+          tex == mTargetHandle->GetBackingTexture()->GetWebGLTexture()) {
+        return false;
       }
 
       // Map the composition op to a WebGL blend mode, if possible. If there is
@@ -3690,15 +3703,18 @@ bool SharedContextWebgl::FilterRect(const Rect& aDestRect,
   MaybeUniformData(LOCAL_GL_FLOAT_VEC4, mFilterProgramClipBounds, clipData,
                    mFilterProgramUniformState.mClipBounds);
 
+  // The color matrix maps RGBA -> RGBA. However, the input color is in BGRA,
+  // and the output color must be in BGRA. Swap row 1 with row 3 as well as
+  // column 1 with column 3 to accomplish these format transforms.
   Array<float, 16> colorMatData = {
-      aColorMatrix._11, aColorMatrix._12, aColorMatrix._13, aColorMatrix._14,
-      aColorMatrix._21, aColorMatrix._22, aColorMatrix._23, aColorMatrix._24,
-      aColorMatrix._31, aColorMatrix._32, aColorMatrix._33, aColorMatrix._34,
-      aColorMatrix._41, aColorMatrix._42, aColorMatrix._43, aColorMatrix._44};
+      aColorMatrix._33, aColorMatrix._32, aColorMatrix._31, aColorMatrix._34,
+      aColorMatrix._23, aColorMatrix._22, aColorMatrix._21, aColorMatrix._24,
+      aColorMatrix._13, aColorMatrix._12, aColorMatrix._11, aColorMatrix._14,
+      aColorMatrix._43, aColorMatrix._42, aColorMatrix._41, aColorMatrix._44};
   MaybeUniformData(LOCAL_GL_FLOAT_MAT4, mFilterProgramColorMatrix, colorMatData,
                    mFilterProgramUniformState.mColorMatrix);
-  Array<float, 4> colorOffData = {aColorMatrix._51, aColorMatrix._52,
-                                  aColorMatrix._53, aColorMatrix._54};
+  Array<float, 4> colorOffData = {aColorMatrix._53, aColorMatrix._52,
+                                  aColorMatrix._51, aColorMatrix._54};
   MaybeUniformData(LOCAL_GL_FLOAT_MAT4, mFilterProgramColorOffset, colorOffData,
                    mFilterProgramUniformState.mColorOffset);
 
@@ -5002,7 +5018,10 @@ already_AddRefed<TextureHandle> SharedContextWebgl::DrawStrokeMask(
     const PathVertexRange& aVertexRange, const IntSize& aSize) {
   // Allocate a new texture handle to store the rendered mask.
   RefPtr<TextureHandle> handle = AllocateTextureHandle(
-      mCurrentTarget, SurfaceFormat::A8, aSize, true, true);
+      mCurrentTarget, SurfaceFormat::A8, aSize, true, true,
+      mTargetHandle
+          ? mTargetHandle->GetBackingTexture()->GetWebGLTexture().get()
+          : nullptr);
   if (!handle) {
     return nullptr;
   }

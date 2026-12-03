@@ -53,6 +53,16 @@ struct ImmTagSignExt : public Imm32 {
   explicit ImmTagSignExt(JSValueTag mask) : Imm32(signExtend(mask)) {}
 };
 
+// The upper 32 bits of a Value whose payload fits in 32 bits are its tag
+// shifted left by 15. Sign-extended, as LD.W loads them, they are a multiple of
+// |1 << (JSVAL_TAG_SHIFT - 32)|, which LU12I.W loads in one instruction.
+struct ImmTagUpperWord : public Imm32 {
+  static_assert(JSVAL_TAG_SHIFT - 32 >= 12, "LU12I.W loads the shifted tag");
+
+  explicit ImmTagUpperWord(JSValueTag tag)
+      : Imm32(static_cast<int32_t>(tag << (JSVAL_TAG_SHIFT - 32))) {}
+};
+
 static const int defaultShift = 3;
 static_assert(1 << defaultShift == sizeof(JS::Value),
               "The defaultShift is wrong");
@@ -234,8 +244,8 @@ class MacroAssemblerLOONG64 : public Assembler {
   FaultingCodeRange ma_fld_d(FloatRegister ft, Address address);
   FaultingCodeRange ma_fst_d(FloatRegister ft, Address address);
   FaultingCodeRange ma_fst_s(FloatRegister ft, Address address);
-  FaultingCodeRange ma_vld(FloatRegister vd, Address address);
-  FaultingCodeRange ma_vst(FloatRegister vd, Address address);
+  FaultingCodeRange ma_vld(VRegister vd, Address address);
+  FaultingCodeRange ma_vst(VRegister vd, Address address);
 
   void ma_pop(FloatRegister f);
   void ma_push(FloatRegister f);
@@ -563,6 +573,9 @@ class MacroAssemblerLOONG64Compat : public MacroAssemblerLOONG64 {
   Address computeScaledAddress(const BaseIndex& address,
                                UseScratchRegisterScope& temps);
 
+  Address computeAbsoluteAddress(AbsoluteAddress address,
+                                 UseScratchRegisterScope& temps);
+
   void j(Label* dest) { ma_b(dest); }
 
   void mov(Register src, Register dest) { ma_move(dest, src); }
@@ -885,6 +898,20 @@ class MacroAssemblerLOONG64Compat : public MacroAssemblerLOONG64 {
     return scratch;
   }
 
+  // Branch on the tag of a Value in memory by comparing its upper word with
+  // ImmTagUpperWord(tag), which takes one instruction fewer than loading the
+  // Value and extracting the sign-extended tag.
+  template <typename T>
+  void branchTestTagUpperWord(Condition cond, const T& address, JSValueTag tag,
+                              Label* label) {
+    T upperWord = address;
+    upperWord.offset += static_cast<int32_t>(sizeof(uint32_t));
+    UseScratchRegisterScope temps(*this);
+    const Register scratch = temps.Acquire();
+    load32(upperWord, scratch);
+    ma_b(scratch, ImmTagUpperWord(tag), label, cond);
+  }
+
   void loadInt32OrDouble(const Address& src, FloatRegister dest);
   void loadInt32OrDouble(const BaseIndex& addr, FloatRegister dest);
   void loadConstantDouble(double dp, FloatRegister dest);
@@ -1097,6 +1124,7 @@ class MacroAssemblerLOONG64Compat : public MacroAssemblerLOONG64 {
   void convertUInt64ToDouble(Register src, FloatRegister dest);
 
   void breakpoint(uint32_t value = 0);
+  void crash();
 
   void checkStackAlignment() {
 #ifdef DEBUG

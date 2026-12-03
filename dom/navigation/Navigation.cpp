@@ -41,7 +41,6 @@
 #include "nsIMultiPartChannel.h"
 #include "nsIPrincipal.h"
 #include "nsISHistory.h"
-#include "nsIScriptChannel.h"
 #include "nsIStructuredCloneContainer.h"
 #include "nsIXULRuntime.h"
 #include "nsNetUtil.h"
@@ -335,11 +334,9 @@ bool Navigation::HasEntriesAndEventsDisabled() const {
   return !doc || !doc->IsCurrentActiveDocument() ||
          doc->IsEverInitialDocument() ||
          doc->GetPrincipal()->GetIsNullPrincipal() ||
-         // We explicitly disallow documents loaded through multipart and
-         // script channels from having events or entries. See bug 1996218
-         // and bug 1996221
+         // We explicitly disallow documents loaded through multipart channels
+         // from having events or entries. See bug 1996218
          SupportsInterface<nsIMultiPartChannel>(doc->GetChannel()) ||
-         SupportsInterface<nsIScriptChannel>(doc->GetChannel()) ||
          // We also disallow documents embedded using <object>/<embed>. See bug
          // 1996215.
          !doc->GetBrowsingContext() ||
@@ -643,6 +640,10 @@ struct NavigationWaitForAllScope final : public nsISupports,
         [browsingContext = RefPtr{GetBrowsingContext()},
          loadState = RefPtr{mLoadState}]() MOZ_CAN_RUN_SCRIPT_BOUNDARY_LAMBDA {
           if (browsingContext && loadState) {
+            // Resuming the history step reuses a load state that has already
+            // been targeted by InternalLoad. Clear the target because LoadURI
+            // expects targeting to happen in InternalLoad.
+            loadState->SetTargetBrowsingContext(nullptr);
             browsingContext->LoadURI(loadState, /* aSetNavigating */ false);
           }
         });
@@ -2344,7 +2345,8 @@ void Navigation::CreateNavigationActivationFrom(
                   fmt::ptr(possiblePreviousEntry->get()));
       oldEntry = *possiblePreviousEntry;
     } else if (navigationType == NavigationType::Replace &&
-               !previousEntryForActivation->IsTransient()) {
+               !previousEntryForActivation->IsTransient() &&
+               !GetAssociatedDocument()->GetPrincipal()->GetIsNullPrincipal()) {
       oldEntry = MakeRefPtr<NavigationHistoryEntry>(
           GetRelevantGlobal(), previousEntryForActivation, -1);
       MOZ_LOG_FMT(gNavigationAPILog, LogLevel::Debug,

@@ -184,6 +184,35 @@ standalone:
             extra-options:
                 - "--restart-between-tests"
 
+repeat:
+    description: "{description} with each test repeated to identify tests that don't clean up properly"
+    component: "Testing::General"
+    expiration: "never"
+    suffix: "repeat"
+    treeherder-suffix: "rp"
+    mozinfo: "repeat"
+    when:
+        $eval: 'task["test-platform"] in [
+                    "linux2404-64/debug",
+                    "linux2404-64/opt",
+                    "linux2404-64-shippable/opt",
+                    "windows11-64-25h2/debug",
+                    "windows11-64-25h2/opt",
+                    "windows11-64-25h2-shippable/opt",
+                    "macosx1500-aarch64/debug",
+                    "macosx1500-aarch64/opt",
+                    "macosx1500-aarch64-shippable/opt",
+                    "macosx1500-aarch64-vms/opt",
+                    "macosx1500-aarch64-vms-shippable/opt"
+                ]'
+    replace:
+        optimization:
+            skip-unless-backstop: null
+    merge:
+        mozharness:
+            extra-options:
+                - "--repeat=1"
+
 geckoview-fission-isolate-high-value:
     description: "{description} with fission enabled and isolation strategy isolateHighValue"
     component: "GeckoView::General"
@@ -242,6 +271,8 @@ geckoview-java-media:
                 # Nightly decodes and encodes with the MediaCodec NDK via ffmpeg in
                 # the RDD/GPU processes, but release still uses the Java MediaCodec
                 # pipeline. Restore the release values until the NDK path ships.
+                - "--setpref=gfx.video.force-aimage-reader-android=false"
+                - "--setpref=gfx.webrender.enable-angle=false"
                 - "--setpref=media.android-media-codec.enabled=true"
                 - "--setpref=media.android-media-codec.preferred=true"
                 - "--setpref=media.ffmpeg.encoder.enabled=false"
@@ -265,7 +296,18 @@ no-fission:
     when:
         $eval: '
                 "linux" in task["test-platform"]
-                || "android" in task["test-platform"]
+                || (
+                    "android" in task["test-platform"]
+                    && !(task["try-name"] in [
+                        "crashtest",
+                        "crashtest-qr",
+                        "jsreftest",
+                        "reftest",
+                        "reftest-qr"
+                    ])
+                    && !("mochitest" in task["try-name"])
+                    && !("xpcshell" in task["try-name"])
+                )
                 '
     merge:
         mozharness:
@@ -766,3 +808,20 @@ urlbar-ipc:
         mozharness:
             extra-options:
                 - "--setpref=browser.urlbar.ipc.chromeMessagePassing=true"
+
+csp-next:
+    description: "{description} with upcoming CSP features enabled"
+    component: "Core::DOM: Security"
+    expiration: "2027-06-01"
+    suffix: "csp-next"
+    replace:
+        tier: 2
+    merge:
+        worker:
+            env:
+                MOZHARNESS_TEST_TAG:
+                    - "csp_next"
+        mozharness:
+            extra-options:
+                - "--setpref=security.csp.url-hashes.enabled=true"
+                - "--setpref=security.csp.strict-dynamic-url.enabled=true"

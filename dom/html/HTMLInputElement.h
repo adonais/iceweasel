@@ -278,7 +278,7 @@ class HTMLInputElement final : public TextControlElement,
   bool GetCheckedChanged() const { return mCheckedChanged; }
   void AddToRadioGroup();
   void RemoveFromRadioGroup();
-  void DisconnectRadioGroupContainer();
+  void DisconnectRadioGroupContainer(RadioGroupContainer* aContainer);
   void UpdateRadioGroupState();
 
   /**
@@ -438,6 +438,11 @@ class HTMLInputElement final : public TextControlElement,
   bool Alpha() const;
   void SetAlpha(bool aValue, ErrorResult& aRv) {
     SetHTMLBoolAttr(nsGkAtoms::alpha, aValue, aRv);
+  }
+
+  bool EyeDropper() const;
+  void SetEyeDropper(bool aValue, ErrorResult& aRv) {
+    SetHTMLBoolAttr(nsGkAtoms::eyedropper, aValue, aRv);
   }
 
   void GetAlt(nsAString& aValue) { GetHTMLAttr(nsGkAtoms::alt, aValue); }
@@ -789,6 +794,7 @@ class HTMLInputElement final : public TextControlElement,
   void SetOpenState(bool aIsOpen);
 
   MOZ_CAN_RUN_SCRIPT void OpenColorPicker();
+  MOZ_CAN_RUN_SCRIPT void OpenEyeDropper();
 
   /*
    * Called from datetime input box binding when inner text fields are focused
@@ -1590,6 +1596,9 @@ class HTMLInputElement final : public TextControlElement,
   // <input type=number>.
   // See https://bugzilla.mozilla.org/show_bug.cgi?id=2026562
   bool mIsUserInteracting : 1;
+  // Set by BeforeSetAttr when a name or type change removed this radio from
+  // its group, so that AfterSetAttr re-adds it even if not done creating.
+  bool mRemovedFromRadioGroupForAttrChange : 1 {false};
 
  private:
   Maybe<int32_t> GetNumberInputCols() const;

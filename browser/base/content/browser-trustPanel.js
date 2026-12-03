@@ -10,10 +10,11 @@ ChromeUtils.defineESModuleGetters(this, {
     "moz-src:///toolkit/components/passwordmgr/BreachAlertsData.sys.mjs",
   BrowserUtils: "resource://gre/modules/BrowserUtils.sys.mjs",
   ContentBlockingAllowList:
-    "resource://gre/modules/ContentBlockingAllowList.sys.mjs",
+    "moz-src:///toolkit/components/antitracking/ContentBlockingAllowList.sys.mjs",
   E10SUtils: "resource://gre/modules/E10SUtils.sys.mjs",
   FX_MONITOR_OAUTH_CLIENT_ID: "resource://gre/modules/FxAccountsCommon.sys.mjs",
-  identifyType: "resource://gre/modules/TrackingDBService.sys.mjs",
+  identifyType:
+    "moz-src:///toolkit/components/antitracking/TrackingDBService.sys.mjs",
   NimbusFeatures: "resource://nimbus/ExperimentAPI.sys.mjs",
   PanelMultiView:
     "moz-src:///browser/components/customizableui/PanelMultiView.sys.mjs",
@@ -257,6 +258,10 @@ class TrustPanel {
     // Add an observer to listen for FxAccounts logout to clear OAuth cache
     Services.obs.addObserver(this, "fxaccounts:onlogout");
 
+    // Watch the tracker count pref so the icon reacts to it being changed from
+    // anywhere, including about:preferences.
+    UrlbarPrefs.addObserver(this);
+
     customElements.whenDefined("breach-alert-panel").then(() => {
       const breachAlertElement = document.getElementById(
         "trustpanel-breach-alert-section"
@@ -282,6 +287,7 @@ class TrustPanel {
 
     Services.obs.removeObserver(this, "smartblock:open-protections-panel");
     Services.obs.removeObserver(this, "fxaccounts:onlogout");
+    UrlbarPrefs.removeObserver(this);
   }
 
   get #popup() {
@@ -292,11 +298,26 @@ class TrustPanel {
     return UrlbarPrefs.get("trustPanel.featureGate");
   }
 
+  /**
+   * Whether the tracker count feature is on for this window, regardless of
+   * whether the current site has ETP turned off. Visit bookkeeping
+   * (#continuesSiteVisit and friends) uses this so that visits keep being
+   * tracked while on allow-listed sites; showing the count uses
+   * #trackerCountActive.
+   */
   get #trackerCountEnabled() {
     return (
       UrlbarPrefs.get("trackerCountFeatureGate") &&
       UrlbarPrefs.get("trackerCount.enabled")
     );
+  }
+
+  /**
+   * Whether the tracker count should be shown for the current page, i.e. the
+   * feature is on and the site doesn't have ETP turned off.
+   */
+  get #trackerCountActive() {
+    return this.#trackerCountEnabled && this.#trackingProtectionEnabled;
   }
 
   handleProtectionsButtonEvent(event) {
@@ -391,6 +412,9 @@ class TrustPanel {
       document
         .getElementById("trustpanel-toggle")
         .addEventListener("click", () => this.#toggleTrackingProtection());
+      document
+        .getElementById("trackercount-toggle")
+        .addEventListener("click", () => this.#toggleTrackerCount());
       document
         .getElementById("identity-popup-remove-cert-exception")
         .addEventListener("click", () => this.#removeCertException());
@@ -510,6 +534,26 @@ class TrustPanel {
   }
 
   /**
+   * Whether loading `uri` in the selected tab continues its visit to the
+   * current site. A tab whose tracker count hasn't shown a visit to that site
+   * yet, like a restored tab or one loaded before the tracker count was
+   * enabled, starts a new visit even though its URI was already on that site.
+   *
+   * @param {nsIURI} uri
+   * @returns {boolean}
+   */
+  #continuesSiteVisit(uri) {
+    if (!this.#trackerCountEnabled) {
+      return this.#isSameSite(uri, this.#uri);
+    }
+    const site = this.#siteKey(uri);
+    return (
+      !!site &&
+      TrustPanelTrackerLogs.getVisitedSite(gBrowser.selectedBrowser) === site
+    );
+  }
+
+  /**
    * Called at navigation start (before the security state is known) so the icon
    * drops to the "scanning" shield immediately, rather than showing the previous
    * page's secure check until updateIdentity runs on the security change.
@@ -521,7 +565,7 @@ class TrustPanel {
     // The page being navigated away from is still current, so store its log
     // now to include trackers blocked since the last content-blocking event.
     this.#recordCurrentPageLog(gBrowser.selectedBrowser);
-    const isSameSite = this.#isSameSite(targetURI, this.#uri);
+    const isSameSite = this.#continuesSiteVisit(targetURI);
     // Set this early (before the new page's content-blocking events) to avoid a
     // race with updateIdentity. STATE_START can fire without a URI.
     if (targetURI) {
@@ -551,21 +595,15 @@ class TrustPanel {
    *    because `onContentBlockingEvent` only gets called when a particular
    *    category of trackers is first blocked (e.g. fingerprinters), not for
    *    every blocked origin, leaving the count incomplete.
-   * 2. Set `this.#blockersChecked` and call `#updateUrlBarIcon`, to ensure
-   *    the scanning state gets resolved to the final secure/insecure state.
+   * 2. Set `this.#blockersChecked` and redraw the icon, to ensure the scanning
+   *    state gets resolved to the final secure/insecure state.
    */
   onNavigationComplete() {
     if (!this.#enabled || !this.#uri) {
       return;
     }
-    if (!this.#trackerCountEnabled) {
-      return;
-    }
+    this.#blockersChecked = true;
     this.#updateToolbarTrackerCount();
-    if (!this.#blockersChecked) {
-      this.#blockersChecked = true;
-      this.#updateUrlbarIcon();
-    }
   }
 
   updateIdentity(state, uri) {
@@ -595,7 +633,21 @@ class TrustPanel {
       // If the user visits the same site in different tabs, then switches between those tabs,
       // that results in two `updateIdentity` calls with the same site, but that should not
       // be considered a same-site navigation:
-      this.#sameTabNavigation && this.#isSameSite(uri, this.#uri);
+      this.#sameTabNavigation && this.#continuesSiteVisit(uri);
+    // Tab switches don't start a visit, and neither does a restored tab
+    // reporting its URI before its document loads, so that a restored tab's
+    // first load still shows the long form.
+    const site = this.#siteKey(uri);
+    if (
+      this.#sameTabNavigation &&
+      this.#trackerCountEnabled &&
+      site &&
+      this.#siteKey(
+        browser.browsingContext?.currentWindowGlobal?.documentURI
+      ) === site
+    ) {
+      TrustPanelTrackerLogs.setVisitedSite(browser, site);
+    }
     if (!this.#sameTabNavigation) {
       // Store the log of the tab being switched away from, in case it navigates
       // while in the background.
@@ -675,6 +727,9 @@ class TrustPanel {
   }
 
   #updateUrlbarIcon() {
+    if (!this.#enabled || !this.#uri) {
+      return;
+    }
     let icon = document.getElementById("trust-icon-container");
     let targetClasses = new Set();
     targetClasses.add(this.#isSecurePage() ? "secure" : "insecure");
@@ -692,7 +747,7 @@ class TrustPanel {
       targetClasses.add("entry-page");
     }
     // Added after "entry-page" so the tracker-count pill animation stays in sync.
-    if (this.#trackerCountEnabled && this.#getCumulativeTrackerCount() > 0) {
+    if (this.#trackerCountActive && this.#getCumulativeTrackerCount() > 0) {
       targetClasses.add("has-blocked-trackers");
     }
 
@@ -704,7 +759,7 @@ class TrustPanel {
       targetClasses.has("secure") &&
       !targetClasses.has("breached") &&
       !targetClasses.has("warning") &&
-      this.#trackerCountEnabled
+      this.#trackerCountActive
     ) {
       targetClasses = new Set(["scanning"]);
     }
@@ -717,10 +772,10 @@ class TrustPanel {
     const browser = gBrowser.selectedBrowser;
     // Handle the breach animation guard (restart only on fresh URI).
     if (targetClasses.has("breached")) {
-      if (browser.lastAnimatedBreachURI !== this.#uri?.spec) {
+      if (browser.lastAnimatedBreachURI !== this.#uri.spec) {
         // This is a fresh visit: trigger the animation.
         targetClasses.add("breach-animating");
-        browser.lastAnimatedBreachURI = this.#uri?.spec;
+        browser.lastAnimatedBreachURI = this.#uri.spec;
 
         Glean.trustpanel.breachAlertShieldAnimated.record({
           breach_status: this.#breachedStatus,
@@ -740,9 +795,9 @@ class TrustPanel {
 
     if (
       targetClasses.has("has-blocked-trackers") &&
-      browser.lastTrackerCountShownURI !== this.#uri?.spec
+      browser.lastTrackerCountShownURI !== this.#uri.spec
     ) {
-      browser.lastTrackerCountShownURI = this.#uri?.spec;
+      browser.lastTrackerCountShownURI = this.#uri.spec;
       this.#isFirstVisit(this.#uri.host).then(isFirstVisit => {
         Glean.trustpanel.trackerCountShown.record({
           first_site_load_in_tab: targetClasses.has("entry-page"),
@@ -823,6 +878,12 @@ class TrustPanel {
       { host: this.#displayHost }
     );
 
+    let trackerCountToggle = document.getElementById("trackercount-toggle");
+    trackerCountToggle.toggleAttribute(
+      "pressed",
+      UrlbarPrefs.get("trackerCount.enabled")
+    );
+
     let hostElement = document.getElementById("trustpanel-popup-host");
     hostElement.setAttribute("value", this.#displayHost);
     hostElement.setAttribute("tooltiptext", this.#displayHost);
@@ -852,6 +913,11 @@ class TrustPanel {
       document.getElementById("trustpanel-toggle-section"),
       "disabled",
       !ContentBlockingAllowList.canHandle(window.gBrowser.selectedBrowser)
+    );
+    this.#updateAttribute(
+      document.getElementById("trackercount-toggle-section"),
+      "hidden",
+      !UrlbarPrefs.get("trackerCountFeatureGate")
     );
 
     // TODO(Bug 1751045): Show the clear site data footer in private browsing
@@ -898,7 +964,9 @@ class TrustPanel {
   }
 
   #updateToolbarTrackerCount() {
-    if (!this.#trackerCountEnabled) {
+    if (!this.#trackerCountActive) {
+      this.#resetTrackerCount();
+      this.#updateUrlbarIcon();
       return;
     }
     let count = this.#getCumulativeTrackerCount();
@@ -1348,6 +1416,56 @@ class TrustPanel {
     this.#closingReason = CLOSING_REASONS.ETP_TOGGLED;
     PanelMultiView.hidePopup(this.#popup);
     window.BrowserCommands.reload();
+    // Disabling ETP also disables the tracker count,
+    // so we should treat that as a toggle event:
+    this.#onTrackerCountToggle();
+  }
+
+  #toggleTrackerCount() {
+    const enabled = !UrlbarPrefs.get("trackerCount.enabled");
+    Glean.trustpanel.trackerCountToggled.record({ enabled });
+    // #onTrackerCountToggle handles actually enabling/disabling the
+    // tracker count:
+    UrlbarPrefs.set("trackerCount.enabled", enabled);
+  }
+
+  onPrefChanged(pref) {
+    if (pref == "trackerCount.enabled") {
+      this.#onTrackerCountToggle();
+    }
+  }
+
+  onNimbusChanged(name) {
+    if (name == "trackerCountFeatureGate") {
+      this.#onTrackerCountToggle();
+    }
+  }
+
+  #onTrackerCountToggle() {
+    this.#updateToolbarTrackerCount();
+  }
+
+  #resetTrackerCount() {
+    const icon = document.getElementById("trust-icon-container");
+    const trackerCountShortform = document.getElementById(
+      "trust-icon-tracker-count-shortform"
+    );
+    if (
+      !icon.classList.contains("has-blocked-trackers") &&
+      Number(trackerCountShortform?.textContent ?? 0) === 0
+    ) {
+      return;
+    }
+    document.l10n.setArgs(icon, { count: 0 });
+    const trackerCountLongform = document.getElementById(
+      "trust-icon-tracker-count-longform"
+    );
+    if (trackerCountLongform) {
+      document.l10n.setArgs(trackerCountLongform, { count: 0 });
+    }
+    if (trackerCountShortform) {
+      trackerCountShortform.textContent = 0;
+    }
   }
 
   #isHttpsOnlyModeActive(isWindowPrivate) {
@@ -2319,7 +2437,7 @@ class TrustPanel {
    * @param {MozBrowser} browser
    */
   #recordCurrentPageLog(browser) {
-    if (!this.#trackerCountEnabled) {
+    if (!UrlbarPrefs.get("trackerCountFeatureGate")) {
       return;
     }
     const windowGlobal = browser?.browsingContext?.currentWindowGlobal;
@@ -2355,14 +2473,14 @@ class TrustPanel {
    * The content-blocking logs of every page visited on the current site in the
    * selected tab, in the order they were first visited. A page restored from
    * the back-forward cache keeps its single entry, so it isn't counted twice.
-   * When the tracker count feature is disabled, only the current page's log is
+   * When the tracker count feature gate is off, only the current page's log is
    * returned.
    *
    * @returns {object[]} Content-blocking logs for visited pages on the current site.
    */
   #getTrackerLogs() {
     const browser = gBrowser.selectedBrowser;
-    if (!this.#trackerCountEnabled) {
+    if (!UrlbarPrefs.get("trackerCountFeatureGate")) {
       const log = browser.getContentBlockingLog();
       return log ? [JSON.parse(log)] : [];
     }

@@ -2146,6 +2146,9 @@ void CycleCollectedJSRuntime::AnnotateAndSetOutOfMemory(OOMState* aStatePtr,
 
 void CycleCollectedJSRuntime::OnGC(JSContext* aContext, JSGCStatus aStatus,
                                    JS::GCReason aReason) {
+  mozilla::AutoRestore<bool> inGCCallback(mInGCCallback);
+  mInGCCallback = true;
+
   switch (aStatus) {
     case JSGC_BEGIN:
       MOZ_RELEASE_ASSERT(mTraceState.is<Nothing>());
@@ -2222,6 +2225,13 @@ void CycleCollectedJSRuntime::PrepareWaitingZonesForGC(JS::GCReason aReason) {
     }
     mZonesWaitingForGC.Clear();
   }
+}
+
+void CycleCollectedJSRuntime::ClearWhiteJSWeakReferences(
+    JS::ShouldClearWeakRefTargetCallback aCallback, void* aData) {
+  // Clear the targets of JS WeakRef objects whose target is part of a cycle
+  // that we're about to unlink.
+  JS::MaybeClearWeakRefTargets(mJSRuntime, aCallback, aData);
 }
 
 /* static */
