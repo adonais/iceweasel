@@ -551,7 +551,6 @@ export class MozTabbrowserTabGroupMenu extends MozXULElement {
 
   get smartTabGroupsEnabled() {
     return (
-      Services.locale.appLocaleAsBCP47.startsWith("en") &&
       this.smartTabGroupsUserEnabled &&
       this.smartTabGroupsFeatureConfigEnabled &&
       !lazy.PrivateBrowsingUtils.isWindowPrivate(this.documentGlobal) &&
