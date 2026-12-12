@@ -760,12 +760,17 @@ bool WebRenderBridgeParent::PushExternalImageForTexture(
   auto op = aIsUpdate ? TextureHost::UPDATE_IMAGE : TextureHost::ADD_IMAGE;
   WebRenderTextureHost* wrTexture = aTexture->AsWebRenderTextureHost();
   if (wrTexture) {
+    auto it = mTextureHosts.find(wr::AsUint64(aKey));
+    if ((it != mTextureHosts.end()) != aIsUpdate) {
+      gfxCriticalNote << "PushExternalImageForTexture: "
+                      << (aIsUpdate ? "update of unknown" : "re-add of known")
+                      << " image key: " << wr::AsUint64(aKey);
+      return false;
+    }
+
     Range<wr::ImageKey> keys(&aKey, 1);
     wrTexture->PushResourceUpdates(aResources, op, keys,
                                    wrTexture->GetExternalImageKey());
-    auto it = mTextureHosts.find(wr::AsUint64(aKey));
-    MOZ_ASSERT((it == mTextureHosts.end() && !aIsUpdate) ||
-               (it != mTextureHosts.end() && aIsUpdate));
     if (it != mTextureHosts.end()) {
       // Release Texture if it exists.
       ReleaseTextureOfImage(aKey);
@@ -1743,6 +1748,12 @@ void WebRenderBridgeParent::MaybeCaptureScreenPixels() {
 mozilla::ipc::IPCResult WebRenderBridgeParent::RecvGetSnapshot(
     NotNull<PTextureParent*> aTexture, bool* aNeedsYFlip) {
   *aNeedsYFlip = false;
+
+  // Snapshots are only taken through the root WRBP, which owns the widget.
+  if (!IsRootWebRenderBridgeParent()) {
+    return IPC_FAIL(this, "GetSnapshot on non-root WebRenderBridgeParent");
+  }
+
   CompositorBridgeParent* cbp = GetRootCompositorBridgeParent();
   if (mDestroyed || !cbp || cbp->IsPaused()) {
     return IPC_OK();
@@ -1756,13 +1767,6 @@ mozilla::ipc::IPCResult WebRenderBridgeParent::RecvGetSnapshot(
       " Id %" PRIx64 " root %d",
       wr::AsUint64(mPipelineId), wr::AsUint64(mApi->GetId()),
       IsRootWebRenderBridgeParent());
-
-  // This function should only get called in the root WRBP. If this function
-  // gets called in a non-root WRBP, we will set mForceRendering in this WRBP
-  // but it will have no effect because CompositeToTarget (which reads the
-  // flag) only gets invoked in the root WRBP. So we assert that this is the
-  // root WRBP (i.e. has a non-null mWidget) to catch violations of this rule.
-  MOZ_ASSERT(IsRootWebRenderBridgeParent());
 
   RefPtr<TextureHost> texture = TextureHost::AsTextureHost(aTexture);
   if (!texture) {

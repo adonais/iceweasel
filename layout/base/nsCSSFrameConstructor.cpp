@@ -36,6 +36,7 @@
 #include "mozilla/StaticPrefs_browser.h"
 #include "mozilla/StaticPrefs_layout.h"
 #include "mozilla/StaticPrefs_mathml.h"
+#include "mozilla/StaticPrefs_svg.h"
 #include "mozilla/Unused.h"
 #include "RetainedDisplayListBuilder.h"
 #include "nsAbsoluteContainingBlock.h"
@@ -70,6 +71,8 @@
 #include "nsIAnonymousContentCreator.h"
 #include "nsContentUtils.h"
 #include "nsIScriptError.h"
+#include "nsIPrincipal.h"
+#include "nsXULAppAPI.h"
 #ifdef XP_MACOSX
 #  include "nsIDocShell.h"
 #endif
@@ -4959,6 +4962,13 @@ nsCSSFrameConstructor::FindSVGData(const Element& aElement,
         tag == nsGkAtoms::view) {
       return &sSuppressData;
     }
+  }
+
+  if (tag == nsGkAtoms::foreignObject && XRE_IsParentProcess() &&
+      !StaticPrefs::svg_foreignObject_parent_process_enabled()) {
+    MOZ_ASSERT(!aElement.NodePrincipal()->IsSystemPrincipal(),
+               "Don't use foreignObject in the parent process, it won't work");
+    return &sSuppressData;
   }
 
   // XXXbz should this really be based on the tag of the parent frame's content?
@@ -10235,23 +10245,28 @@ void nsCSSFrameConstructor::CreateLetterFrame(
       aParentFrame, PseudoStyleType::firstLetter);
 
   ComputedStyle* parentComputedStyle = parentFrame->Style();
+  ComputedStyle* parentComputedStyleIgnoringFirstLine = parentComputedStyle;
+  if (parentFrame->IsLineFrame()) {
+    parentComputedStyleIgnoringFirstLine =
+        nsIFrame::CorrectStyleParentFrame(aBlockFrame,
+                                          PseudoStyleType::firstLetter)
+            ->Style();
+  }
 
   // Use content from containing block so that we can actually
   // find a matching style rule.
   nsIContent* blockContent = aBlockFrame->GetContent();
 
-  // Create first-letter style rule
+  // Create first-letter style rule, ignoring first line. If we already have a
+  // first-line we'll reparent the style below.
   RefPtr<ComputedStyle> sc =
-      GetFirstLetterStyle(blockContent, parentComputedStyle);
+      GetFirstLetterStyle(blockContent, parentComputedStyleIgnoringFirstLine);
 
   if (sc) {
-    if (parentFrame->IsLineFrame()) {
-      nsIFrame* parentIgnoringFirstLine = nsIFrame::CorrectStyleParentFrame(
-          aBlockFrame, PseudoStyleType::firstLetter);
-
+    if (parentComputedStyleIgnoringFirstLine != parentComputedStyle) {
       sc = mPresShell->StyleSet()->ReparentComputedStyle(
-          sc, parentComputedStyle, parentIgnoringFirstLine->Style(),
-          parentComputedStyle, blockContent->AsElement());
+          sc, parentComputedStyle, parentComputedStyle,
+          blockContent->AsElement());
     }
 
     RefPtr<ComputedStyle> textSC =

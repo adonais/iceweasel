@@ -482,15 +482,15 @@ impl<'a, 'b: 'a> StyleAdjuster<'a, 'b> {
 
     fn adjust_for_contain(&mut self) {
         let box_style = self.style.get_box();
-        debug_assert_eq!(
-            box_style.clone_contain(),
-            box_style.clone_effective_containment()
-        );
         let container_type = box_style.clone_container_type();
         let content_visibility = box_style.clone_content_visibility();
         if container_type == ContainerType::Normal &&
             content_visibility == ContentVisibility::Visible
         {
+            debug_assert_eq!(
+                box_style.clone_contain(),
+                box_style.clone_effective_containment()
+            );
             return;
         }
         let old_contain = box_style.clone_contain();
@@ -522,6 +522,10 @@ impl<'a, 'b: 'a> StyleAdjuster<'a, 'b> {
             },
         }
         if new_contain == old_contain {
+            debug_assert_eq!(
+                box_style.clone_contain(),
+                box_style.clone_effective_containment()
+            );
             return;
         }
         self.style
@@ -667,6 +671,8 @@ impl<'a, 'b: 'a> StyleAdjuster<'a, 'b> {
         if self.style.is_floating() || self.style.is_absolutely_positioned() {
             return false;
         }
+        // NOTE: When changing conditions based on parent_display, make sure to update
+        // PrivateMatchMethods::accumulate_damage_for, for the flag to actually make it.
         let parent_display = layout_parent_style.get_box().clone_display();
         if layout_parent_style
             .flags

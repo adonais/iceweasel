@@ -150,3 +150,118 @@ add_task(async function test_chunk_allocation_failure() {
   Assert.equal(await status, Cr.NS_ERROR_OUT_OF_MEMORY, "pumped reader fails");
   output.close();
 });
+
+add_task(async function test_producer_binding_on_failed_replacement() {
+  const remoteType = "webIsolated=https://example.com";
+  const origin = "https://example.com";
+  let entry = await seedEntry("binding", "memory", "source");
+  let output = entry.openAlternativeOutputStream(
+    ALT_TYPE,
+    -1,
+    remoteType,
+    origin
+  );
+  write(output, "first");
+  let input = openAltInput(entry);
+  Assert.equal(read(input, 5), "first");
+
+  function checkBinding() {
+    Assert.equal(entry.getMetaDataElement("alt-data-from-child"), remoteType);
+    Assert.equal(entry.getMetaDataElement("alt-data-principal"), origin);
+  }
+
+  checkBinding();
+  output.close();
+  Assert.throws(
+    () =>
+      entry.openAlternativeOutputStream(
+        ALT_TYPE,
+        -1,
+        "privilegedmozilla",
+        "https://addons.mozilla.org"
+      ),
+    e => e.result === Cr.NS_ERROR_NOT_AVAILABLE,
+    "An open alt-data reader pins both the data and its producer binding"
+  );
+  checkBinding();
+  input.close();
+  input = null;
+  Cu.forceGC();
+
+  output = entry.openAlternativeOutputStream(ALT_TYPE, -1, remoteType, "");
+  Assert.throws(
+    () => entry.getMetaDataElement("alt-data-principal"),
+    e => e.result === Cr.NS_ERROR_NOT_AVAILABLE,
+    "An unknown producer principal clears the previous binding"
+  );
+  output.close();
+
+  output = entry.openAlternativeOutputStream(ALT_TYPE, -1);
+  Assert.throws(
+    () => entry.getMetaDataElement("alt-data-from-child"),
+    e => e.result === Cr.NS_ERROR_NOT_AVAILABLE,
+    "A parent writer clears the child producer binding"
+  );
+  output.close();
+});
+
+add_task(async function test_producer_binding_metadata_full() {
+  let entry = await seedEntry("full", "memory", "source");
+
+  function trySetPad(length) {
+    try {
+      entry.setMetaDataElement("pad", "p".repeat(length));
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+  // Leaves exactly `leftover` bytes free in the metadata elements.
+  function fill(leftover) {
+    let low = 0;
+    let high = 64 * 1024;
+    while (low < high) {
+      let mid = Math.ceil((low + high) / 2);
+      if (trySetPad(mid)) {
+        low = mid;
+      } else {
+        high = mid - 1;
+      }
+    }
+    Assert.ok(trySetPad(low - leftover));
+  }
+  function checkNoAltData() {
+    Assert.throws(
+      () => entry.openAlternativeInputStream(ALT_TYPE),
+      e => e.result === Cr.NS_ERROR_NOT_AVAILABLE,
+      "No alt-data is published without a producer binding"
+    );
+  }
+
+  // Room for the "alt-data" key, but not for the child binding.
+  fill(64);
+  Assert.throws(
+    () =>
+      entry.openAlternativeOutputStream(
+        ALT_TYPE,
+        -1,
+        "webIsolated=https://example.com",
+        "https://example.com"
+      ),
+    e => e.result === Cr.NS_ERROR_FAILURE
+  );
+  checkNoAltData();
+
+  // No room for the parent marker either.
+  fill(16);
+  Assert.throws(
+    () => entry.openAlternativeOutputStream(ALT_TYPE, -1),
+    e => e.result === Cr.NS_ERROR_FAILURE
+  );
+  checkNoAltData();
+
+  entry.setMetaDataElement("pad", null);
+  let output = entry.openAlternativeOutputStream(ALT_TYPE, -1);
+  Assert.equal(entry.getMetaDataElement("alt-data-from-parent"), "1");
+  output.close();
+});

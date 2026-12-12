@@ -586,8 +586,20 @@ static void UnhookTextRunFromFrames(gfxTextRun* aTextRun,
         aStartContinuation = nullptr;
       }
     }
-    NS_ASSERTION(destroyFromIndex >= 0,
-                 "aStartContinuation wasn't found in multi flow text run");
+    // If aStartContinuation was given but never found in any owner's
+    // continuation chain, destroyFromIndex is still -1 here, and the code
+    // below would store uint32_t(-1) in mMappedFlowCount. Later walks of
+    // the user data would then read far past the end of the allocation.
+    // (See https://bugzilla.mozilla.org/show_bug.cgi?id=2087928)
+    MOZ_DIAGNOSTIC_ASSERT(
+        destroyFromIndex >= 0,
+        "aStartContinuation wasn't found in multi flow text run");
+    if (MOZ_UNLIKELY(destroyFromIndex < 0)) {
+      // aStartContinuation wasn't found, so nothing above modified any
+      // frame or the user data. Leave the user data as it is rather than
+      // storing uint32_t(-1) in mMappedFlowCount.
+      return;
+    }
     if (destroyFromIndex == 0) {
       DestroyTextRunUserData(aTextRun);
     } else {
@@ -1395,10 +1407,9 @@ static void BuildTextRuns(DrawTarget* aDrawTarget, nsTextFrame* aForFrame,
     }
     aLineContainer = FindLineContainer(lineContainerChild);
   } else {
-    NS_ASSERTION(
-        (aLineContainer == FindLineContainer(aForFrame) ||
-         (aLineContainer->IsLetterFrame() && aLineContainer->IsFloating())),
-        "Wrong line container hint");
+    NS_ASSERTION(aLineContainer == FindLineContainer(aForFrame) ||
+                     aLineContainer->IsFloatingFirstLetterFrame(),
+                 "Wrong line container hint");
   }
 
   if (aForFrame->HasAnyStateBits(TEXT_IS_IN_TOKEN_MATHML)) {
@@ -2929,6 +2940,7 @@ void BuildTextRunsScanner::AssignTextRun(gfxTextRun* aTextRun,
       if (oldTextRun) {
         nsTextFrame* firstFrame = nullptr;
         uint32_t startOffset = 0;
+        bool flowFound = true;
         if (oldTextRun->GetFlags2() & nsTextFrameUtils::Flags::IsSimpleFlow) {
           firstFrame = GetFrameForSimpleFlow(oldTextRun);
         } else {
@@ -2942,7 +2954,13 @@ void BuildTextRunsScanner::AssignTextRun(gfxTextRun* aTextRun,
             if (flow) {
               startOffset = flow->mDOMOffsetToBeforeTransformOffset;
             } else {
-              NS_ERROR("Can't find flow containing frame 'f'");
+              flowFound = false;
+              // Distinct from the assertion in UnhookTextRunFromFrames, so
+              // crash reports tell "f's content isn't in the old run's
+              // flows" apart from "f isn't reachable from any flow owner".
+              // (See https://bugzilla.mozilla.org/show_bug.cgi?id=2087928)
+              MOZ_DIAGNOSTIC_ASSERT(false,
+                                    "Can't find flow containing frame 'f'");
             }
           }
         }
@@ -2950,7 +2968,9 @@ void BuildTextRunsScanner::AssignTextRun(gfxTextRun* aTextRun,
         // Optimization: if |f| is the first frame in the flow then there are no
         // prev-continuations that use |oldTextRun|.
         nsTextFrame* clearFrom = nullptr;
-        if (MOZ_UNLIKELY(f != firstFrame)) {
+        // If we couldn't locate f's flow, startOffset is meaningless, so don't
+        // try a partial clear; just clear the text run.
+        if (MOZ_UNLIKELY(f != firstFrame && flowFound)) {
           // If all the frames in the mapped flow starting at |f| (inclusive)
           // are empty then we let the prev-continuations keep the old text run.
           gfxSkipCharsIterator iter(oldTextRun->GetSkipChars(), startOffset,
@@ -8892,7 +8912,7 @@ void nsTextFrame::SetLength(int32_t aLength, nsLineLayout* aLineLayout,
 
 bool nsTextFrame::IsFloatingFirstLetterChild() const {
   nsIFrame* frame = GetParent();
-  return frame && frame->IsFloating() && frame->IsLetterFrame();
+  return frame && frame->IsFloatingFirstLetterFrame();
 }
 
 bool nsTextFrame::IsInitialLetterChild() const {

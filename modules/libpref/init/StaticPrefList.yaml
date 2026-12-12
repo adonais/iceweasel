@@ -10853,6 +10853,12 @@
   value: true
   mirror: always
 
+# Enables webrtc-identity support.
+- name: media.peerconnection.identity
+  type: RelaxedAtomicBool
+  value: false
+  mirror: always
+
 - name: media.peerconnection.dtmf.enabled
   type: bool
   value: true
@@ -14476,6 +14482,12 @@
 - name: svg.nearestAndFarthestViewportElement.enabled
   type: bool
   value: @IS_NOT_EARLY_BETA_OR_EARLIER@
+  mirror: always
+
+# Whether foreignObject can be used in the parent process
+- name: svg.foreignObject.parent-process.enabled
+  type: bool
+  value: false
   mirror: always
 
 # Tweak which elements are allowed in <svg:use> subtrees, and in which

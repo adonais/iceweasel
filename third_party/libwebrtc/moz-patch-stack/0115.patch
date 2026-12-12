@@ -1,35 +1,27 @@
-From: Jan Grulich <jgrulich@redhat.com>
-Date: Sat, 15 Jun 2024 11:27:00 +0000
-Subject: Bug 1902618 - WebRTC backport: PipeWire capture: fix mmap arguments
- r=pehrsons,webrtc-reviewers
+From: Andreas Pehrson <apehrson@mozilla.com>
+Date: Thu, 29 Aug 2024 08:31:00 +0000
+Subject: Bug 1914837 - Always initialize DesktopCapturer::pid.
+ r=webrtc-reviewers,ng
 
-This is a simple backport of an WebRTC upstream change.
+This member is patched on top of libwebrtc. New backends could be added from
+under us. It needs to be initialized.
 
-Upstream commit: 3252f5d8e481b65571ebb95801754a10dc910632
-
-Differential Revision: https://phabricator.services.mozilla.com/D213751
-Mercurial Revision: https://hg.mozilla.org/mozilla-central/rev/bfd83b29113903f4a4c7415fe6ec09609f5c6c9d
+Differential Revision: https://phabricator.services.mozilla.com/D220265
+Mercurial Revision: https://hg.mozilla.org/mozilla-central/rev/fdf5b0a81b0c0e87d31c5963091681a0e5960678
 ---
- modules/video_capture/linux/video_capture_pipewire.cc | 9 ++++-----
- 1 file changed, 4 insertions(+), 5 deletions(-)
+ modules/desktop_capture/desktop_capturer.h | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
 
-diff --git a/modules/video_capture/linux/video_capture_pipewire.cc b/modules/video_capture/linux/video_capture_pipewire.cc
-index 21cb83a160..d7cd50df66 100644
---- a/modules/video_capture/linux/video_capture_pipewire.cc
-+++ b/modules/video_capture/linux/video_capture_pipewire.cc
-@@ -418,11 +418,10 @@ void VideoCaptureModulePipeWire::ProcessBuffers() {
-       ScopedBuf frame;
-       frame.initialize(
-           static_cast<uint8_t*>(
--              mmap(nullptr,
--                   spaBuffer->datas[0].maxsize + spaBuffer->datas[0].mapoffset,
--                   PROT_READ, MAP_PRIVATE, spaBuffer->datas[0].fd, 0)),
--          spaBuffer->datas[0].maxsize + spaBuffer->datas[0].mapoffset,
--          spaBuffer->datas[0].fd, spaBuffer->datas[0].type == SPA_DATA_DmaBuf);
-+              mmap(nullptr, spaBuffer->datas[0].maxsize, PROT_READ, MAP_PRIVATE,
-+                   spaBuffer->datas[0].fd, spaBuffer->datas[0].mapoffset)),
-+          spaBuffer->datas[0].maxsize, spaBuffer->datas[0].fd,
-+          spaBuffer->datas[0].type == SPA_DATA_DmaBuf);
+diff --git a/modules/desktop_capture/desktop_capturer.h b/modules/desktop_capture/desktop_capturer.h
+index 2c9c419bcd..29e05938dc 100644
+--- a/modules/desktop_capture/desktop_capturer.h
++++ b/modules/desktop_capture/desktop_capturer.h
+@@ -82,7 +82,7 @@ class RTC_EXPORT DesktopCapturer {
+   struct Source {
+     // The unique id to represent a Source of current DesktopCapturer.
+     SourceId id;
+-    pid_t pid;
++    pid_t pid = 0;
  
-       if (!frame) {
-         RTC_LOG(LS_ERROR) << "Failed to mmap the memory: "
+     // Title of the window or screen in UTF-8 encoding, maybe empty. This field
+     // should not be used to identify a source.
