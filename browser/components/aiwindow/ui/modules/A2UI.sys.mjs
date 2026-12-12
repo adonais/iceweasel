@@ -25,6 +25,38 @@
 
 import { httpUrl } from "chrome://browser/content/aiwindow/modules/AITabUtils.mjs";
 
+const IMAGE_POLICY = Object.freeze({
+  // Keep each available image, even when sibling items have no image.
+  INDEPENDENT: "independent",
+  // Show images only when every rendered item in this instance has one.
+  ALL_OR_NONE: "all-or-none",
+});
+
+const IMAGE_POLICIES = Object.freeze({
+  TextBlock: { policy: IMAGE_POLICY.INDEPENDENT },
+  RankedTable: { policy: IMAGE_POLICY.ALL_OR_NONE, collection: "rows" },
+  // A timeline also never shows the same image against two entries.
+  Timeline: {
+    policy: IMAGE_POLICY.ALL_OR_NONE,
+    collection: "items",
+    distinct: true,
+  },
+  Highlights: { policy: IMAGE_POLICY.ALL_OR_NONE, collection: "items" },
+});
+
+/**
+ * @param {HydratedAITabData} page - Hydrated page with resolved image bindings.
+ * @returns {Set<string>} Original image URLs selected for the page.
+ */
+export function getImageUrls(page) {
+  const urls = page.children.flatMap(child => {
+    const collection = IMAGE_POLICIES[child.component]?.collection;
+    const items = collection ? child[collection] : [child];
+    return items.map(item => item?.image?.src);
+  });
+  return new Set(urls.filter(Boolean));
+}
+
 /**
  * Parses A2UI JSON objects to prepare for rendering
  */
@@ -80,6 +112,34 @@ export class A2UI {
     this.#getChildren(root, page);
 
     return page;
+  }
+
+  /**
+   * Replaces source images with local thumbnails and drops images without one.
+   *
+   * @param {HydratedAITabData} page - Render copy to update with local sources.
+   * @param {Map<string, string>} thumbnails - Cached thumbnails by original URL.
+   */
+  replaceImagesWithThumbnails(page, thumbnails) {
+    const useThumbnail = item => {
+      if (!item?.image) {
+        return item;
+      }
+      const { image, ...rest } = item;
+      const src = thumbnails.get(image.src);
+      return src ? { ...rest, image: { ...image, src } } : rest;
+    };
+
+    page.children = page.children.map(child => {
+      const collection = IMAGE_POLICIES[child.component]?.collection;
+      if (!collection) {
+        return useThumbnail(child);
+      }
+      return this.#applyImagePolicy({
+        ...child,
+        [collection]: child[collection].map(useThumbnail),
+      });
+    });
   }
 
   #hydrateList(component, dataModel = undefined) {
@@ -163,6 +223,14 @@ export class A2UI {
       component.paragraphs = this.#resolveArray(
         component.paragraphs,
         [],
+        dataModel
+      );
+    }
+
+    if (component.image) {
+      component.image = this.#resolveValue(
+        component.image,
+        undefined,
         dataModel
       );
     }
@@ -263,10 +331,57 @@ export class A2UI {
   }
 
   #pushChild(page, component) {
-    const child = this.#normalizeHighlights(component);
+    const child = this.#normalizeHighlights(this.#applyImagePolicy(component));
     if (child) {
       page.children.push(child);
     }
+  }
+
+  #applyImagePolicy(component) {
+    const {
+      policy,
+      collection: property,
+      distinct,
+    } = IMAGE_POLICIES[component?.component] ?? {};
+
+    if (policy !== IMAGE_POLICY.ALL_OR_NONE) {
+      return component;
+    }
+
+    const collection = component[property];
+
+    if (!Array.isArray(collection)) {
+      return component;
+    }
+
+    const items = collection.filter(Boolean);
+    const sources = items
+      .filter(item => item.image)
+      .map(item => item.image.src);
+    const hasMixedImages = !!sources.length && sources.length < items.length;
+    const hasRepeatedImages =
+      distinct && new Set(sources).size < sources.length;
+
+    if (!hasMixedImages && !hasRepeatedImages) {
+      return component;
+    }
+
+    return {
+      ...component,
+      [property]: this.#removeImages(collection),
+    };
+  }
+
+  #removeImages(items) {
+    return items.map(item => {
+      if (!item) {
+        return item;
+      }
+
+      const copy = { ...item };
+      delete copy.image;
+      return copy;
+    });
   }
 
   /**
@@ -326,6 +441,7 @@ export class A2UI {
       lead: item.title || item.eyebrow || "",
       paragraphs: item.body ? [item.body] : [],
       references,
+      ...(item.image ? { image: item.image } : {}),
     };
   }
 

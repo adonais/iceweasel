@@ -15,6 +15,14 @@
 // in the content process and cannot call helpers defined in this file.
 
 const AITAB_TEST_PREF = "browser.smartwindow.aitab.enabled";
+const IMAGE_SRC =
+  "chrome://browser/content/aiwindow/assets/aitab-error-kit.svg";
+
+const lazy = {};
+ChromeUtils.defineESModuleGetters(lazy, {
+  PageThumbs: "resource://gre/modules/PageThumbs.sys.mjs",
+  PageThumbsStorage: "resource://gre/modules/PageThumbs.sys.mjs",
+});
 
 /**
  * Opens about:smartpage, where every AI Tab custom element is registered.
@@ -29,10 +37,13 @@ async function withAITabDocument(task, args = []) {
       [AITAB_TEST_PREF, true],
     ],
   });
-  await BrowserTestUtils.withNewTab("about:smartpage", async browser => {
-    await SpecialPowers.spawn(browser, args, task);
-  });
-  await SpecialPowers.popPrefEnv();
+  try {
+    await BrowserTestUtils.withNewTab("about:smartpage", async browser => {
+      await SpecialPowers.spawn(browser, args, task);
+    });
+  } finally {
+    await SpecialPowers.popPrefEnv();
+  }
 }
 
 // The date itself is formatted in AITabParent and covered by
@@ -586,36 +597,50 @@ add_task(async function test_text_block_references() {
   );
 });
 
-const IMAGE_SRC =
-  "chrome://browser/content/aiwindow/assets/aitab-error-kit.svg";
+add_task(async function test_image_renders_cached_thumbnail() {
+  // Use a dummy cache key and seed it with the built-in Firefox logo.
+  const imageUrl = "https://example.com/aitab-blocks-thumbnail.png";
+  const response = await fetch("chrome://branding/content/about-logo.png");
+  const png = await response.arrayBuffer();
+  try {
+    await lazy.PageThumbsStorage.writeData(imageUrl, png);
+    const thumbnail = lazy.PageThumbs.getThumbnailURL(imageUrl);
 
-add_task(async function test_image_renders() {
-  await withAITabDocument(
-    async src => {
-      await content.customElements.whenDefined("aitab-image");
-      const element = content.document.createElement("aitab-image");
-      // Lazy images only load once on screen, so keep it above the page.
-      content.document.body.prepend(element);
-      const image = element.wrappedJSObject;
-      await image.updateComplete;
+    await withAITabDocument(
+      async src => {
+        await content.customElements.whenDefined("aitab-image");
+        const element = content.document.createElement("aitab-image");
+        // Lazy images only load once on screen, so keep it above the page.
+        content.document.body.prepend(element);
+        const image = element.wrappedJSObject;
+        await image.updateComplete;
 
-      Assert.ok(
-        !image.shadowRoot.querySelector(".aitab-image"),
-        "Nothing is rendered without a src"
-      );
+        Assert.ok(
+          !image.shadowRoot.querySelector("img"),
+          "No image is rendered without a src"
+        );
 
-      image.src = src;
-      image.alt = "Smart Page illustration";
-      await image.updateComplete;
-      const img = image.shadowRoot.querySelector("img");
-      Assert.equal(img.alt, "Smart Page illustration", "The alt text renders");
-      await ContentTaskUtils.waitForCondition(
-        () => img.complete && img.naturalWidth,
-        "The image loads"
-      );
-    },
-    [IMAGE_SRC]
-  );
+        image.src = src;
+        image.alt = "Smart Page illustration";
+        await image.updateComplete;
+
+        const img = image.shadowRoot.querySelector("img");
+        if (!img) {
+          throw new Error("aitab-image did not render the thumbnail");
+        }
+        await ContentTaskUtils.waitForCondition(
+          () => img.complete,
+          "The thumbnail finishes loading"
+        );
+        Assert.equal(img.currentSrc, src, "The cached thumbnail URL is used");
+        Assert.greater(img.naturalWidth, 0, "The thumbnail loads");
+        Assert.equal(img.alt, "Smart Page illustration", "The alt text is set");
+      },
+      [thumbnail]
+    );
+  } finally {
+    await lazy.PageThumbsStorage.remove(imageUrl);
+  }
 });
 
 add_task(async function test_image_fails_quietly() {
@@ -623,7 +648,6 @@ add_task(async function test_image_fails_quietly() {
     async (src, blockedSrc) => {
       await content.customElements.whenDefined("aitab-image");
       const element = content.document.createElement("aitab-image");
-      // Lazy images only load once on screen, so keep it above the page.
       content.document.body.prepend(element);
       const image = element.wrappedJSObject;
 
@@ -680,5 +704,202 @@ add_task(async function test_image_radius_follows_width() {
       );
     },
     [IMAGE_SRC]
+  );
+});
+
+add_task(async function test_text_block_image_position() {
+  await withAITabDocument(
+    async src => {
+      await content.customElements.whenDefined("aitab-text-block");
+      const element = content.document.createElement("aitab-text-block");
+      content.document.body.prepend(element);
+      const block = element.wrappedJSObject;
+      block.heading = "Shirakawa-go";
+      block.paragraphs = Cu.cloneInto(["Thatched farmhouses."], content);
+      await block.updateComplete;
+      Assert.ok(
+        !block.shadowRoot.querySelector("aitab-image"),
+        "No image is rendered without one"
+      );
+
+      block.image = Cu.cloneInto({ src, alt_text: "A valley" }, content);
+      await block.updateComplete;
+      const image = block.shadowRoot.querySelector("aitab-image");
+      Assert.equal(image.src, src, "The image gets the src");
+      Assert.equal(image.alt, "A valley", "The image gets the alt text");
+
+      // The image only sits beside the text on a wide page.
+      Assert.greater(content.innerWidth, 900, "The page is wide");
+      const text = block.shadowRoot.querySelector(".aitab-text-block-text");
+      const imageLeft = () => image.getBoundingClientRect().left;
+      const textLeft = () => text.getBoundingClientRect().left;
+      Assert.less(imageLeft(), textLeft(), "The image is on the left");
+
+      block.imagePosition = "right";
+      await block.updateComplete;
+      Assert.greater(imageLeft(), textLeft(), "The image is on the right");
+    },
+    [IMAGE_SRC]
+  );
+});
+
+add_task(async function test_text_block_image_failure() {
+  await withAITabDocument(
+    async blockedSrc => {
+      await content.customElements.whenDefined("aitab-text-block");
+      const element = content.document.createElement("aitab-text-block");
+      content.document.body.prepend(element);
+      const block = element.wrappedJSObject;
+      block.heading = "Shirakawa-go";
+      block.paragraphs = Cu.cloneInto(["Thatched farmhouses."], content);
+      block.image = Cu.cloneInto({ src: blockedSrc }, content);
+      block.imagePosition = "right";
+      await block.updateComplete;
+
+      const image = block.shadowRoot.querySelector("aitab-image");
+      await ContentTaskUtils.waitForCondition(
+        () => image.matches(":state(failed)"),
+        "The image fails once the page CSP blocks it"
+      );
+      Assert.equal(
+        content.getComputedStyle(image).display,
+        "none",
+        "The failed image takes no space"
+      );
+
+      const plain = content.document.createElement("aitab-text-block");
+      element.after(plain);
+      plain.wrappedJSObject.heading = block.heading;
+      plain.wrappedJSObject.paragraphs = block.paragraphs;
+      await plain.wrappedJSObject.updateComplete;
+      Assert.greater(content.innerWidth, 900, "The page is wide");
+      for (const selector of [
+        ".aitab-text-block-heading",
+        ".aitab-text-block-content",
+      ]) {
+        const rect = el =>
+          el.wrappedJSObject.shadowRoot
+            .querySelector(selector)
+            .getBoundingClientRect();
+        Assert.equal(
+          rect(element).left,
+          rect(plain).left,
+          `${selector} starts where it does without an image`
+        );
+        Assert.equal(
+          rect(element).width,
+          rect(plain).width,
+          `${selector} is as wide as it is without an image`
+        );
+      }
+    },
+    // Remote images are blocked until they have a vetted path to the page.
+    ["https://example.com/image.png"]
+  );
+});
+
+const TIMELINE_ITEMS = [
+  { date_label: "Thu, Oct 9", title: "Korinbo" },
+  { date_label: "Fri, Oct 10", title: "Kenroku-en" },
+];
+
+add_task(async function test_timeline_images() {
+  await withAITabDocument(
+    async (items, sources) => {
+      await content.customElements.whenDefined("aitab-timeline");
+      const element = content.document.createElement("aitab-timeline");
+      content.document.body.prepend(element);
+      const timeline = element.wrappedJSObject;
+      const withImages = count =>
+        Cu.cloneInto(
+          items.map((item, index) =>
+            index < count
+              ? {
+                  ...item,
+                  image: { src: sources[index] },
+                }
+              : item
+          ),
+          content
+        );
+
+      timeline.title = "Three days";
+      timeline.items = withImages(1);
+      await timeline.updateComplete;
+      Assert.ok(
+        !timeline.shadowRoot.querySelector("aitab-image"),
+        "No image is rendered while an entry is missing one"
+      );
+
+      timeline.items = withImages(2);
+      await timeline.updateComplete;
+      const images = [...timeline.shadowRoot.querySelectorAll("aitab-image")];
+      Assert.deepEqual(
+        images.map(image => image.src),
+        sources,
+        "Every entry gets its own image"
+      );
+
+      // The image only sits beside the entry on a wide page.
+      Assert.greater(content.innerWidth, 900, "The page is wide");
+      const left = selector =>
+        timeline.shadowRoot.querySelector(selector).getBoundingClientRect()
+          .left;
+      Assert.less(
+        left(".aitab-timeline-image"),
+        left(".aitab-timeline-date"),
+        "The image is ahead of the date"
+      );
+      Assert.equal(
+        left(".aitab-timeline-image"),
+        left(".aitab-timeline-intro"),
+        "The images line up under the block title"
+      );
+    },
+    [TIMELINE_ITEMS, [IMAGE_SRC, "chrome://branding/content/about-logo.svg"]]
+  );
+});
+
+add_task(async function test_timeline_image_failure() {
+  await withAITabDocument(
+    async (items, sources) => {
+      await content.customElements.whenDefined("aitab-timeline");
+      const element = content.document.createElement("aitab-timeline");
+      // A failure has to be found while the block is still far off screen.
+      const spacer = content.document.createElement("div");
+      spacer.style.blockSize = "500vh";
+      content.document.body.append(spacer, element);
+      Assert.greater(
+        element.getBoundingClientRect().top,
+        4 * content.innerHeight,
+        "The timeline is far below the viewport"
+      );
+      const timeline = element.wrappedJSObject;
+      timeline.title = "Three days";
+      timeline.items = Cu.cloneInto(
+        items.map((item, index) => ({
+          ...item,
+          image: { src: sources[index] },
+        })),
+        content
+      );
+      await timeline.updateComplete;
+      Assert.equal(
+        timeline.shadowRoot.querySelectorAll("aitab-image").length,
+        2,
+        "Both entries start out with an image"
+      );
+
+      await ContentTaskUtils.waitForCondition(
+        () => !timeline.shadowRoot.querySelector("aitab-image"),
+        "Every image goes once the page CSP blocks one of them"
+      );
+      Assert.ok(
+        !timeline.shadowRoot.querySelector(".aitab-timeline-illustrated"),
+        "The entries go back to the layout they have without images"
+      );
+    },
+    // Remote images are blocked until they have a vetted path to the page.
+    [TIMELINE_ITEMS, [IMAGE_SRC, "https://example.com/image.png"]]
   );
 });

@@ -9,7 +9,9 @@ import java.util.Locale
 import javax.security.auth.x500.X500Principal
 import mozilla.components.support.test.whenever
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.mockito.Mockito
 
@@ -108,8 +110,26 @@ class CertificateDetailsTest {
     }
 
     @Test
-    fun `GIVEN all subject fields are missing WHEN mapped to issued to THEN nothing is shown`() {
-        assertNull(CertificateDetails(subjectCommonName = "example.com").toIssuedTo(Locale.ENGLISH))
+    fun `GIVEN only a common name WHEN mapped to issued to THEN the common name is shown as the organization`() {
+        assertEquals(
+            CertificateDetails.IssuedTo(organization = "example.com", locality = null, country = null),
+            CertificateDetails(subjectCommonName = "example.com").toIssuedTo(Locale.ENGLISH),
+        )
+    }
+
+    @Test
+    fun `GIVEN an organization and a common name WHEN mapped to issued to THEN the organization is shown`() {
+        assertEquals(
+            "Mozilla Corporation",
+            CertificateDetails(subjectOrganization = "Mozilla Corporation", subjectCommonName = "www.mozilla.org")
+                .toIssuedTo(Locale.ENGLISH)
+                ?.organization,
+        )
+    }
+
+    @Test
+    fun `GIVEN all subject fields including the common name are missing WHEN mapped to issued to THEN nothing is shown`() {
+        assertNull(CertificateDetails(subjectCommonName = " ", issuerCommonName = "R13").toIssuedTo(Locale.ENGLISH))
     }
 
     @Test
@@ -158,6 +178,40 @@ class CertificateDetailsTest {
     @Test
     fun `GIVEN no certificate details WHEN getting the issuer name THEN it is null`() {
         assertNull((null as CertificateDetails?).issuerDisplayName())
+    }
+
+    @Test
+    fun `GIVEN only subject fields WHEN checking for details to show THEN the certificate has displayable details`() {
+        assertTrue(CertificateDetails(subjectOrganization = "Mozilla Corporation").hasDisplayableDetails())
+    }
+
+    @Test
+    fun `GIVEN only an issuer name WHEN checking for details to show THEN the certificate has displayable details`() {
+        assertTrue(CertificateDetails(issuerCommonName = "R13").hasDisplayableDetails())
+    }
+
+    @Test
+    fun `GIVEN no subject fields and no issuer name WHEN checking for details to show THEN there are no displayable details`() {
+        assertFalse(CertificateDetails().hasDisplayableDetails())
+    }
+
+    @Test
+    fun `GIVEN only blank fields WHEN checking for details to show THEN there are no displayable details`() {
+        val certificateDetails =
+            CertificateDetails(
+                subjectOrganization = " ",
+                subjectLocality = "",
+                subjectCountry = "  ",
+                issuerOrganization = "",
+                issuerCommonName = " ",
+            )
+
+        assertFalse(certificateDetails.hasDisplayableDetails())
+    }
+
+    @Test
+    fun `GIVEN no certificate details WHEN checking for details to show THEN there are no displayable details`() {
+        assertFalse((null as CertificateDetails?).hasDisplayableDetails())
     }
 
     private fun createCertificate(subject: String, issuer: String): X509Certificate =

@@ -1346,21 +1346,11 @@ features:
       enabled:
         description: Whether the pairing sync card can be shown during initial onboarding.
         type: Boolean
-        default: false
+        default: true
       campaign-utm-content:
         description: The "utm_content" value used to identify installs from the pairing campaign.
         type: String
         default: "DTM_SYNC_PAIR_V2"
-    defaults:
-      - channel: developer
-        value:
-          enabled: true
-      - channel: nightly
-        value:
-          enabled: true
-      - channel: beta
-        value:
-          enabled: true
 
   pdf-viewer:
     description: Feature for the PDF viewer tools for users on Firefox for Android.
@@ -1431,6 +1421,19 @@ features:
           If true, videos requested for picture-in-picture are cloned into a picture-in-picture window.
         type: Boolean
         default: false
+
+  qwac-ui:
+    description: >
+      Feature that shows the certificate details of the current website in the Trust Panel, including the EU trust mark
+      for websites that present a Qualified Website Authentication Certificate (QWAC).
+    variables:
+      enabled:
+        description: >
+          If true, the Trust Panel header shows a "Secure connection" link that opens the certificate details sub-page,
+          which shows the EU trust mark for websites that present a QWAC. If false, the Trust Panel shows the previous
+          connection security row instead, and neither the sub-page nor the EU trust mark is shown.
+        type: Boolean
+        default: true
 
 types:
   objects:

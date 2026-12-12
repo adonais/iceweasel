@@ -2,6 +2,131 @@
   "data": [
     {
       "attachment": {
+        "filename": "desktop-wallpaper-seasonal-winter-light-1920x1080.avif",
+        "hash": "07c8c2963b50578bf67828d556b3a50b3e6700072319760b817a169f17bf09a7",
+        "location": "main-workspace/newtab-wallpapers-v2/20261210201939--ae0421b8-5f49-4786-be6d-1b02c5782bc8--a86c8d39-701a-4fb3-b171-e97f449fd2db.avif",
+        "mimetype": "image/avif",
+        "size": 69219
+      },
+      "background_position": "center left",
+      "category": "firefox",
+      "fluent_id": "newtab-wallpaper-firefox-seasonal-winter-light",
+      "id": "ae0421b8-5f49-4786-be6d-1b02c5782bc8",
+      "last_modified": 1796934445624,
+      "order": 3,
+      "schema": 1796933951699,
+      "theme": "light",
+      "thumbnail": "",
+      "title": "firefox-seasonal-winter-light",
+      "visibility_group": "",
+      "visible": true
+    },
+    {
+      "attachment": {
+        "filename": "desktop-wallpaper-seasonal-summer-dark-1920x1080.avif",
+        "hash": "d915e4bce3c65e4edb3130ca9bc7c3b408e327f04ca4d149c9b8db8e85f696d3",
+        "location": "main-workspace/newtab-wallpapers-v2/20261210201951--26551dce-a18c-4b58-bff3-cc9695a75671--05a75ada-0ba7-494a-ad1b-67535968203d.avif",
+        "mimetype": "image/avif",
+        "size": 95665
+      },
+      "background_position": "top right",
+      "category": "firefox",
+      "fluent_id": "newtab-wallpaper-firefox-seasonal-summer-dark",
+      "id": "26551dce-a18c-4b58-bff3-cc9695a75671",
+      "last_modified": 1796934445620,
+      "order": 6,
+      "schema": 1796933979413,
+      "theme": "dark",
+      "thumbnail": "",
+      "title": "firefox-seasonal-summer-dark",
+      "visibility_group": "",
+      "visible": true
+    },
+    {
+      "attachment": {
+        "filename": "desktop-wallpaper-seasonal-newyears-light-1920x1080.avif",
+        "hash": "523e84f43d2278e5354cba24a51e794a5944fa8f1205fdb77d052b476fc98db5",
+        "location": "main-workspace/newtab-wallpapers-v2/20261210202019--0fd439a2-415f-4902-a78e-acb41f713cf2--32277fa0-cfd1-429f-8ed6-81e46493f1e3.avif",
+        "mimetype": "image/avif",
+        "size": 77897
+      },
+      "background_position": "center right",
+      "category": "firefox",
+      "fluent_id": "newtab-wallpaper-firefox-seasonal-new-year-light",
+      "id": "0fd439a2-415f-4902-a78e-acb41f713cf2",
+      "last_modified": 1796934445616,
+      "order": 1,
+      "schema": 1796934001921,
+      "theme": "light",
+      "thumbnail": "",
+      "title": "firefox-fireworks-light",
+      "visibility_group": "",
+      "visible": true
+    },
+    {
+      "attachment": {
+        "filename": "desktop-wallpaper-seasonal-summer-light-1920x1080.avif",
+        "hash": "78bed2acf251ae64d69d99e00ff977a824cd8fe40b96a2690e762798413bbad0",
+        "location": "main-workspace/newtab-wallpapers-v2/20261210202001--e5e84636-1799-422d-b59e-b3ffacac08ff--c3abb072-2c84-4c3f-8bd3-be98b509bac3.avif",
+        "mimetype": "image/avif",
+        "size": 113970
+      },
+      "background_position": "top right",
+      "category": "firefox",
+      "fluent_id": "newtab-wallpaper-firefox-seasonal-summer-light",
+      "id": "e5e84636-1799-422d-b59e-b3ffacac08ff",
+      "last_modified": 1796934445611,
+      "order": 5,
+      "schema": 1796933992130,
+      "theme": "light",
+      "thumbnail": "",
+      "title": "firefox-seasonal-summer-light",
+      "visibility_group": "",
+      "visible": true
+    },
+    {
+      "attachment": {
+        "filename": "desktop-wallpaper-seasonal-newyears-dark-1920x1080.avif",
+        "hash": "862a68c0175d881b9bb5c38b961e1d55cddb5270a24920420bdbb773a4d24100",
+        "location": "main-workspace/newtab-wallpapers-v2/20261210202036--58a8e415-6477-4060-bbb6-2e0c57d14dbe--ec21872c-efea-4675-bc8a-c7062525026f.avif",
+        "mimetype": "image/avif",
+        "size": 98320
+      },
+      "background_position": "center right",
+      "category": "firefox",
+      "fluent_id": "newtab-wallpaper-firefox-seasonal-new-year-dark",
+      "id": "58a8e415-6477-4060-bbb6-2e0c57d14dbe",
+      "last_modified": 1796934445605,
+      "order": 2,
+      "schema": 1796934019591,
+      "theme": "dark",
+      "thumbnail": "",
+      "title": "firefox-fireworks-dark",
+      "visibility_group": "",
+      "visible": true
+    },
+    {
+      "attachment": {
+        "filename": "desktop-wallpaper-seasonal-winter-dark-1920x1080.avif",
+        "hash": "e41683c64385895b96f83cbcc1fafc3ac79e18ffeb5107526c277555fe0eb750",
+        "location": "main-workspace/newtab-wallpapers-v2/20261206234332--4fb42f3e-a523-48d0-8d64-ab50443391d3--f990cd0a-ef95-4a64-8f89-36bf70b12943.avif",
+        "mimetype": "image/avif",
+        "size": 75494
+      },
+      "background_position": "center left",
+      "category": "firefox",
+      "fluent_id": "newtab-wallpaper-firefox-seasonal-winter-dark",
+      "id": "4fb42f3e-a523-48d0-8d64-ab50443391d3",
+      "last_modified": 1796615963037,
+      "order": 4,
+      "schema": 1796615514290,
+      "theme": "dark",
+      "title": "firefox-seasonal-winter-dark",
+      "visibility_group": "",
+      "visible": true
+    },
+    {
+      "attachment": {
         "filename": "Desktop%20-%20Weaver.avif",
         "hash": "3ec6e9beac17fe08dd348b0db6d2a05666e1b6258b0284455a69dc539b6d0a83",
         "location": "main-workspace/newtab-wallpapers-v2/20261120174147--53f7f0fc-bcd4-4b28-9ef4-c4a63cf303cf--92cd26fc-3f1d-44b9-87c2-8210b2de0ff3.avif",
@@ -1583,5 +1708,5 @@
       "title": "brown"
     }
   ],
-  "timestamp": 1795209669996
+  "timestamp": 1796934445624
 }
